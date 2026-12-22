@@ -705,11 +705,11 @@ func (api *RestAPI) appendBatchedStopTimesForDay(ctx context.Context, group agen
 	serviceStart := serviceDate.Start(group.location)
 	serviceDateStr := serviceDate.String()
 
-	activeSet, err := api.activeServicesForDate(ctx, serviceDateStr, dayOffset, activeByDate)
+	activeSet, err := api.activeServicesForDate(ctx, serviceDateStr, activeByDate)
 	if err != nil {
 		return err
 	}
-	if activeSet == nil || len(activeSet) == 0 {
+	if len(activeSet) == 0 {
 		return nil
 	}
 
@@ -751,24 +751,16 @@ func (api *RestAPI) appendBatchedStopTimesForDay(ctx context.Context, group agen
 }
 
 // activeServicesForDate resolves the active service IDs for one service date,
-// memoizing them in activeByDate. A nil map (with nil error) means the caller
-// should skip the day: a window-spillover day's failure is best-effort, while
-// a dayOffset==0 failure is fatal because the user's actual service date is
-// the most important day's arrivals.
-func (api *RestAPI) activeServicesForDate(ctx context.Context, serviceDateStr string, dayOffset int, activeByDate map[string]map[string]bool) (map[string]bool, error) {
+// memoizing them in activeByDate. Errors are always returned:
+// loadBatchedStopTimes decides whether the day can be skipped.
+func (api *RestAPI) activeServicesForDate(ctx context.Context, serviceDateStr string, activeByDate map[string]map[string]bool) (map[string]bool, error) {
 	if set, ok := activeByDate[serviceDateStr]; ok {
 		return set, nil
 	}
 
 	activeServiceIDs, err := api.GtfsManager.GtfsDB.Queries.Memo(ctx).GetActiveServiceIDsForDate(ctx, serviceDateStr)
 	if err != nil {
-		if dayOffset == 0 {
-			return nil, fmt.Errorf("query active service IDs for %s: %w", serviceDateStr, err)
-		}
-		logging.ForComponent(ctx, "http_server").Warn("failed to resolve services for window-spillover day, skipping",
-			slog.Int("day_offset", dayOffset),
-			slog.Any("error", err))
-		return nil, nil
+		return nil, fmt.Errorf("query active service IDs for %s: %w", serviceDateStr, err)
 	}
 
 	set := make(map[string]bool, len(activeServiceIDs))
