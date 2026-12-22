@@ -166,7 +166,7 @@ func createDB(config Config) (*sql.DB, error) {
 	return db, nil
 }
 
-const schemaVersion = 1
+const schemaVersion = 3
 
 func performDatabaseMigration(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
@@ -205,6 +205,40 @@ func performDatabaseMigration(ctx context.Context, db *sql.DB) error {
 					trimmedStmt,
 					err,
 				)
+			}
+		}
+
+		var hasTTSStopName int
+		if err := tx.QueryRowContext(
+			ctx,
+			`SELECT COUNT(*) FROM pragma_table_info('stops') WHERE name = 'tts_stop_name'`,
+		).Scan(&hasTTSStopName); err != nil {
+			return fmt.Errorf("failed to inspect stops schema: %w", err)
+		}
+		if hasTTSStopName == 0 {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE stops ADD COLUMN tts_stop_name TEXT`); err != nil {
+				return fmt.Errorf("failed to add tts_stop_name column to stops: %w", err)
+			}
+			// Invalidate file_source so the next startup re-imports the feed and
+			// populates tts_stop_name, while keeping file_hash intact (reimport logs
+			// slice FileHash[:8]).
+			var hasImportMetadata int
+			if err := tx.QueryRowContext(
+				ctx,
+				`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'import_metadata'`,
+			).Scan(&hasImportMetadata); err != nil {
+				return fmt.Errorf("failed to inspect import_metadata schema: %w", err)
+			}
+			if hasImportMetadata > 0 {
+				if _, err := tx.ExecContext(ctx, `UPDATE import_metadata SET file_source = ''`); err != nil {
+					return fmt.Errorf("failed to invalidate import metadata source: %w", err)
+				}
+			}
+		}
+
+		if currentVersion > 0 {
+			if _, err := tx.ExecContext(ctx, "UPDATE import_metadata SET file_hash = ''"); err != nil {
+				return fmt.Errorf("failed to invalidate metadata table: %w", err)
 			}
 		}
 
@@ -348,8 +382,12 @@ func (c *Client) StoreGtfsData(ctx context.Context, data *GtfsData) (bool, error
 
 	// Clear the old data inside the same transaction so the import is atomic
 	if hasExisting {
+		hashPrefix := existingMetadata.FileHash
+		if len(hashPrefix) > 8 {
+			hashPrefix = hashPrefix[:8]
+		}
 		logging.LogOperation(logger, "gtfs_data_changed_reimporting",
-			slog.String("old_hash", existingMetadata.FileHash[:8]),
+			slog.String("old_hash", hashPrefix),
 			slog.String("new_hash", data.Hash[:8]))
 		if err := c.clearAllGTFSDataWithQueries(ctx, qtx); err != nil {
 			return false, fmt.Errorf("error clearing existing GTFS data: %w", err)
@@ -442,12 +480,31 @@ func (c *Client) StoreGtfsData(ctx context.Context, data *GtfsData) (bool, error
 			PlatformCode:       nulls.String(s.PlatformCode),
 			Direction:          nulls.NonEmptyString(compass.FromStopDirection(s.Direction)), // stops.txt direction, translated; NULL lets the precomputer use shapes
 			ParentStation:      nulls.NonEmptyString(parentStation),
+			TtsStopName:        nulls.NonEmptyString(s.TtsName),
 		}
 
 		allStopParams = append(allStopParams, params)
 	}
 	if err := c.bulkInsertStops(ctx, slices.Values(allStopParams), tx); err != nil {
 		return false, fmt.Errorf("unable to create stops: %w", err)
+	}
+
+	var allTranslationParams []CreateTranslationParams
+	for _, t := range data.Static.Translations {
+		params := CreateTranslationParams{
+			TableName:   t.TableName,
+			FieldName:   t.FieldName,
+			Language:    t.Language,
+			Translation: t.Translation,
+			RecordID:    nulls.NonEmptyString(t.RecordId),
+			RecordSubID: nulls.NonEmptyString(t.RecordSubId),
+			FieldValue:  nulls.NonEmptyString(t.FieldValue),
+		}
+
+		allTranslationParams = append(allTranslationParams, params)
+	}
+	if err := c.bulkInsertTranslations(ctx, slices.Values(allTranslationParams), tx); err != nil {
+		return false, fmt.Errorf("unable to create translations: %w", err)
 	}
 
 	logging.LogOperation(logger, "agencies_and_routes_inserted",
@@ -830,6 +887,9 @@ func (c *Client) clearAllGTFSDataWithQueries(ctx context.Context, q *Queries) er
 	if err := q.ClearAgencies(ctx); err != nil {
 		return fmt.Errorf("error clearing agencies: %w", err)
 	}
+	if err := q.ClearTranslations(ctx); err != nil {
+		return fmt.Errorf("error clearing translations: %w", err)
+	}
 	return nil
 }
 
@@ -892,10 +952,10 @@ func pickFirstAvailable(a, b string) string {
 var stopInsert = batchInsert[CreateStopParams]{
 	table: "stops",
 	columns: []string{"id", "code", "name", "\"desc\"", "lat", "lon", "zone_id", "url",
-		"location_type", "timezone", "wheelchair_boarding", "platform_code", "direction", "parent_station"},
+		"location_type", "timezone", "wheelchair_boarding", "platform_code", "direction", "parent_station", "tts_stop_name"},
 	appendArgs: func(args []any, s CreateStopParams) []any {
 		return append(args, s.ID, s.Code, s.Name, s.Desc, s.Lat, s.Lon, s.ZoneID, s.Url,
-			s.LocationType, s.Timezone, s.WheelchairBoarding, s.PlatformCode, s.Direction, s.ParentStation)
+			s.LocationType, s.Timezone, s.WheelchairBoarding, s.PlatformCode, s.Direction, s.ParentStation, s.TtsStopName)
 	},
 	progressInterval: 10_000,
 	insertPrefix:     "INSERT OR REPLACE INTO",
@@ -906,6 +966,25 @@ var stopInsert = batchInsert[CreateStopParams]{
 // nil it starts its own and commits.
 func (c *Client) bulkInsertStops(ctx context.Context, stops iter.Seq[CreateStopParams], tx *sql.Tx) error {
 	return bulkInsertRows(ctx, c, tx, stopInsert, stops)
+}
+
+// translationInsert inserts translations rows for insertInBatches.
+var translationInsert = batchInsert[CreateTranslationParams]{
+	table: "translations",
+	columns: []string{"table_name", "field_name", "language", "translation",
+		"record_id", "record_sub_id", "field_value"},
+	appendArgs: func(args []any, t CreateTranslationParams) []any {
+		return append(args, t.TableName, t.FieldName, t.Language, t.Translation,
+			t.RecordID, t.RecordSubID, t.FieldValue)
+	},
+	progressInterval: 10_000,
+}
+
+// bulkInsertTranslations inserts translations in the order they arrive, holding one batch at
+// a time. If tx is non-nil it uses that transaction and does not commit; if
+// nil it starts its own and commits.
+func (c *Client) bulkInsertTranslations(ctx context.Context, translations iter.Seq[CreateTranslationParams], tx *sql.Tx) error {
+	return bulkInsertRows(ctx, c, tx, translationInsert, translations)
 }
 
 // tripInsert inserts trips rows for insertInBatches.
@@ -1296,11 +1375,19 @@ const tooFewStopTimesProblem = "trip has fewer than two stop times"
 // minStopTimesPerTrip.
 const tooFewStopTimesAtStopsProblem = "trip has fewer than two stop times at stops"
 
-// stopHasCoordinates reports whether s is non-nil and has both Latitude and
-// Longitude set. StoreGtfsData skips stops without coordinates, so references
-// to them cannot satisfy database foreign keys.
+// coordinatesStorable reports whether lat and lon fall within the database
+// CHECK bounds (-90..90 and -180..180). NaN compares false against every
+// bound and Inf falls outside both ranges.
+func coordinatesStorable(lat, lon float64) bool {
+	return lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
+}
+
+// stopHasCoordinates reports whether s is non-nil and has storable Latitude
+// and Longitude values. StoreGtfsData skips stops without valid coordinates,
+// so references to them cannot satisfy database foreign keys.
 func stopHasCoordinates(s *gtfs.Stop) bool {
-	return s != nil && s.Latitude != nil && s.Longitude != nil
+	return s != nil && s.Latitude != nil && s.Longitude != nil &&
+		coordinatesStorable(*s.Latitude, *s.Longitude)
 }
 
 // inMemoryStopTimesProblem checks the stop times of a trip held in memory,

@@ -199,6 +199,15 @@ func (q *Queries) ClearStops(ctx context.Context) error {
 	return err
 }
 
+const clearTranslations = `-- name: ClearTranslations :exec
+DELETE FROM translations
+`
+
+func (q *Queries) ClearTranslations(ctx context.Context) error {
+	_, err := q.exec(ctx, q.clearTranslationsStmt, clearTranslations)
+	return err
+}
+
 const clearTrips = `-- name: ClearTrips :exec
 DELETE FROM trips
 `
@@ -722,10 +731,11 @@ OR REPLACE INTO stops (
     wheelchair_boarding,
     platform_code,
     direction,
-    parent_station
+    parent_station,
+    tts_stop_name
 )
 VALUES
-    (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, code, name, "desc", lat, lon, zone_id, url, location_type, timezone, wheelchair_boarding, platform_code, direction, parent_station
+    (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, code, name, "desc", lat, lon, zone_id, url, location_type, timezone, wheelchair_boarding, platform_code, direction, parent_station, tts_stop_name
 `
 
 type CreateStopParams struct {
@@ -743,6 +753,7 @@ type CreateStopParams struct {
 	PlatformCode       sql.NullString
 	Direction          sql.NullString
 	ParentStation      sql.NullString
+	TtsStopName        sql.NullString
 }
 
 func (q *Queries) CreateStop(ctx context.Context, arg CreateStopParams) (Stop, error) {
@@ -761,6 +772,7 @@ func (q *Queries) CreateStop(ctx context.Context, arg CreateStopParams) (Stop, e
 		arg.PlatformCode,
 		arg.Direction,
 		arg.ParentStation,
+		arg.TtsStopName,
 	)
 	var i Stop
 	err := row.Scan(
@@ -778,6 +790,7 @@ func (q *Queries) CreateStop(ctx context.Context, arg CreateStopParams) (Stop, e
 		&i.PlatformCode,
 		&i.Direction,
 		&i.ParentStation,
+		&i.TtsStopName,
 	)
 	return i, err
 }
@@ -840,6 +853,41 @@ func (q *Queries) CreateStopTime(ctx context.Context, arg CreateStopTimeParams) 
 		&i.Timepoint,
 	)
 	return i, err
+}
+
+const createTranslation = `-- name: CreateTranslation :exec
+INSERT INTO translations (
+    table_name,
+    field_name,
+    language,
+    translation,
+    record_id,
+    record_sub_id,
+    field_value
+) VALUES (?, ?, ?, ?, ?, ?, ?)
+`
+
+type CreateTranslationParams struct {
+	TableName   string
+	FieldName   string
+	Language    string
+	Translation string
+	RecordID    sql.NullString
+	RecordSubID sql.NullString
+	FieldValue  sql.NullString
+}
+
+func (q *Queries) CreateTranslation(ctx context.Context, arg CreateTranslationParams) error {
+	_, err := q.exec(ctx, q.createTranslationStmt, createTranslation,
+		arg.TableName,
+		arg.FieldName,
+		arg.Language,
+		arg.Translation,
+		arg.RecordID,
+		arg.RecordSubID,
+		arg.FieldValue,
+	)
+	return err
 }
 
 const createTrip = `-- name: CreateTrip :one
@@ -1237,7 +1285,7 @@ func (q *Queries) GetActiveServiceIDsForDate(ctx context.Context, startDate stri
 
 const getActiveStops = `-- name: GetActiveStops :many
 SELECT DISTINCT
-    s.id, s.code, s.name, s."desc", s.lat, s.lon, s.zone_id, s.url, s.location_type, s.timezone, s.wheelchair_boarding, s.platform_code, s.direction, s.parent_station
+    s.id, s.code, s.name, s."desc", s.lat, s.lon, s.zone_id, s.url, s.location_type, s.timezone, s.wheelchair_boarding, s.platform_code, s.direction, s.parent_station, s.tts_stop_name
 FROM
     stops s
     INNER JOIN stop_times st ON s.id = st.stop_id
@@ -1267,6 +1315,7 @@ func (q *Queries) GetActiveStops(ctx context.Context) ([]Stop, error) {
 			&i.PlatformCode,
 			&i.Direction,
 			&i.ParentStation,
+			&i.TtsStopName,
 		); err != nil {
 			return nil, err
 		}
@@ -1630,6 +1679,51 @@ func (q *Queries) GetAllStopIDs(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getAllTranslations = `-- name: GetAllTranslations :many
+SELECT
+    id,
+    table_name,
+    field_name,
+    language,
+    translation,
+    record_id,
+    record_sub_id,
+    field_value
+FROM translations
+`
+
+func (q *Queries) GetAllTranslations(ctx context.Context) ([]Translation, error) {
+	rows, err := q.query(ctx, q.getAllTranslationsStmt, getAllTranslations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Translation
+	for rows.Next() {
+		var i Translation
+		if err := rows.Scan(
+			&i.ID,
+			&i.TableName,
+			&i.FieldName,
+			&i.Language,
+			&i.Translation,
+			&i.RecordID,
+			&i.RecordSubID,
+			&i.FieldValue,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -2647,6 +2741,44 @@ func (q *Queries) GetInServiceTripIDsForStops(ctx context.Context, arg GetInServ
 		return nil, err
 	}
 	return items, nil
+}
+
+const getLatestDepartureForStops = `-- name: GetLatestDepartureForStops :one
+SELECT CAST(COALESCE(MAX(departure_time), 0) AS INTEGER) AS latest_departure_nanos
+FROM stop_times
+WHERE stop_id IN (/*SLICE:stop_ids*/?)
+`
+
+// The latest departure offset served at any of the stops. Trips that run for
+// several days stop past 48:00:00, so arrivals use this to decide how many
+// service days back a trip can still reach the stops.
+func (q *Queries) GetLatestDepartureForStops(ctx context.Context, stopIds []string) (int64, error) {
+	query := getLatestDepartureForStops
+	var queryParams []interface{}
+	if len(stopIds) > 0 {
+		for _, v := range stopIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:stop_ids*/?", strings.Repeat(",?", len(stopIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:stop_ids*/?", "NULL", 1)
+	}
+	row := q.queryRow(ctx, nil, query, queryParams...)
+	var latest_departure_nanos int64
+	err := row.Scan(&latest_departure_nanos)
+	return latest_departure_nanos, err
+}
+
+const getLatestTripDeparture = `-- name: GetLatestTripDeparture :one
+SELECT CAST(COALESCE(MAX(max_departure_time), 0) AS INTEGER) AS latest_departure_nanos
+FROM trips
+`
+
+func (q *Queries) GetLatestTripDeparture(ctx context.Context) (int64, error) {
+	row := q.queryRow(ctx, q.getLatestTripDepartureStmt, getLatestTripDeparture)
+	var latest_departure_nanos int64
+	err := row.Scan(&latest_departure_nanos)
+	return latest_departure_nanos, err
 }
 
 const getNextAndPreviousTripsInBlock = `-- name: GetNextAndPreviousTripsInBlock :one
@@ -3816,7 +3948,8 @@ SELECT
     wheelchair_boarding,
     platform_code,
     direction,
-    parent_station
+    parent_station,
+    tts_stop_name
 FROM
     stops
 WHERE
@@ -3843,6 +3976,7 @@ func (q *Queries) GetStop(ctx context.Context, id string) (Stop, error) {
 		&i.PlatformCode,
 		&i.Direction,
 		&i.ParentStation,
+		&i.TtsStopName,
 	)
 	return i, err
 }
@@ -3917,7 +4051,8 @@ SELECT DISTINCT
     stops.timezone,
     stops.wheelchair_boarding,
     stops.platform_code,
-    stops.direction
+    stops.direction,
+    stops.tts_stop_name
 FROM
     stops
     JOIN stop_times ON stops.id = stop_times.stop_id
@@ -3947,6 +4082,7 @@ type GetStopForAgencyRow struct {
 	WheelchairBoarding sql.NullInt64
 	PlatformCode       sql.NullString
 	Direction          sql.NullString
+	TtsStopName        sql.NullString
 }
 
 // Return the stop only if it is served by any route that belongs to the specified agency.
@@ -3968,6 +4104,7 @@ func (q *Queries) GetStopForAgency(ctx context.Context, arg GetStopForAgencyPara
 		&i.WheelchairBoarding,
 		&i.PlatformCode,
 		&i.Direction,
+		&i.TtsStopName,
 	)
 	return i, err
 }
@@ -4383,7 +4520,8 @@ SELECT
     wheelchair_boarding,
     platform_code,
     direction,
-    parent_station
+    parent_station,
+    tts_stop_name
 FROM
     stops
 WHERE
@@ -4421,6 +4559,7 @@ func (q *Queries) GetStopsByCode(ctx context.Context, code sql.NullString) ([]St
 			&i.PlatformCode,
 			&i.Direction,
 			&i.ParentStation,
+			&i.TtsStopName,
 		); err != nil {
 			return nil, err
 		}
@@ -4437,7 +4576,7 @@ func (q *Queries) GetStopsByCode(ctx context.Context, code sql.NullString) ([]St
 
 const getStopsByIDs = `-- name: GetStopsByIDs :many
 SELECT
-    id, code, name, "desc", lat, lon, zone_id, url, location_type, timezone, wheelchair_boarding, platform_code, direction, parent_station
+    id, code, name, "desc", lat, lon, zone_id, url, location_type, timezone, wheelchair_boarding, platform_code, direction, parent_station, tts_stop_name
 FROM
     stops
 WHERE
@@ -4480,6 +4619,7 @@ func (q *Queries) GetStopsByIDs(ctx context.Context, stopIds []string) ([]Stop, 
 			&i.PlatformCode,
 			&i.Direction,
 			&i.ParentStation,
+			&i.TtsStopName,
 		); err != nil {
 			return nil, err
 		}
@@ -4508,7 +4648,8 @@ SELECT DISTINCT
     stops.timezone,
     stops.wheelchair_boarding,
     stops.platform_code,
-    stops.direction
+    stops.direction,
+    stops.tts_stop_name
 FROM
     stop_times
     JOIN trips ON stop_times.trip_id = trips.id
@@ -4532,6 +4673,7 @@ type GetStopsForRouteRow struct {
 	WheelchairBoarding sql.NullInt64
 	PlatformCode       sql.NullString
 	Direction          sql.NullString
+	TtsStopName        sql.NullString
 }
 
 func (q *Queries) GetStopsForRoute(ctx context.Context, id string) ([]GetStopsForRouteRow, error) {
@@ -4557,6 +4699,7 @@ func (q *Queries) GetStopsForRoute(ctx context.Context, id string) ([]GetStopsFo
 			&i.WheelchairBoarding,
 			&i.PlatformCode,
 			&i.Direction,
+			&i.TtsStopName,
 		); err != nil {
 			return nil, err
 		}
@@ -4770,52 +4913,6 @@ func (q *Queries) GetTrip(ctx context.Context, id string) (Trip, error) {
 		&i.MaxDepartureTime,
 	)
 	return i, err
-}
-
-const getTripIDsForStops = `-- name: GetTripIDsForStops :many
-SELECT DISTINCT
-    trip_id
-FROM
-    stop_times
-WHERE
-    stop_id IN (/*SLICE:stop_ids*/?)
-`
-
-// GetTripIDsForStops returns the IDs of the trips serving any of these stops.
-// DISTINCT on trip_id alone so the existing (stop_id, trip_id) index covers it:
-// the caller only needs to know which trips touch these stops, and the stop set
-// can be every stop inside a 20 km box.
-func (q *Queries) GetTripIDsForStops(ctx context.Context, stopIds []string) ([]string, error) {
-	query := getTripIDsForStops
-	var queryParams []interface{}
-	if len(stopIds) > 0 {
-		for _, v := range stopIds {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:stop_ids*/?", strings.Repeat(",?", len(stopIds))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:stop_ids*/?", "NULL", 1)
-	}
-	rows, err := q.query(ctx, nil, query, queryParams...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var trip_id string
-		if err := rows.Scan(&trip_id); err != nil {
-			return nil, err
-		}
-		items = append(items, trip_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const getTripSpansForBlocks = `-- name: GetTripSpansForBlocks :many
@@ -5550,7 +5647,7 @@ func (q *Queries) ListRoutes(ctx context.Context) ([]Route, error) {
 
 const listStops = `-- name: ListStops :many
 SELECT
-    id, code, name, "desc", lat, lon, zone_id, url, location_type, timezone, wheelchair_boarding, platform_code, direction, parent_station
+    id, code, name, "desc", lat, lon, zone_id, url, location_type, timezone, wheelchair_boarding, platform_code, direction, parent_station, tts_stop_name
 FROM
     stops
 ORDER BY
@@ -5581,6 +5678,7 @@ func (q *Queries) ListStops(ctx context.Context) ([]Stop, error) {
 			&i.PlatformCode,
 			&i.Direction,
 			&i.ParentStation,
+			&i.TtsStopName,
 		); err != nil {
 			return nil, err
 		}
