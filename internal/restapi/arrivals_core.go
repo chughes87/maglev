@@ -301,9 +301,8 @@ func groupAgenciesByTimezone(locations map[string]*time.Location) (map[string]*t
 
 // collectGroupWindow gathers the stop_times of every service day from
 // earliestServiceDayOffset through tomorrow for one timezone group that fall
-// inside the request window. A day-0 failure in any group is returned so the
-// request fails loud instead of emitting a 200 with the most important day's
-// arrivals missing; window-spillover days are best-effort and only log on error.
+// inside the request window. windowDayFailureIsFatal decides whether a failed
+// day fails the request or is logged and skipped.
 func (api *RestAPI) collectGroupWindow(ctx context.Context, in stopArrivalsInput, routeAgencyMap map[string]string, group *timezoneGroup, isPrimaryGroup bool) ([]activeStopTime, error) {
 	reqLogger := logging.ForComponent(ctx, "http_server")
 	windowStart, _ := arrivalCandidateWindow(in.QueryTime,
@@ -321,7 +320,7 @@ func (api *RestAPI) collectGroupWindow(ctx context.Context, in stopArrivalsInput
 			if windowDayFailureIsFatal(ctx, dayOffset, err) {
 				return nil, err
 			}
-			reqLogger.Warn("failed to resolve services for window-spillover day, skipping",
+			reqLogger.Warn("failed to load stop times for window-spillover day, skipping",
 				slog.String("timezone", group.location.String()),
 				slog.Int("day_offset", dayOffset),
 				slog.Any("error", err))
@@ -332,11 +331,11 @@ func (api *RestAPI) collectGroupWindow(ctx context.Context, in stopArrivalsInput
 	return groupRows, nil
 }
 
-// windowDayFailureIsFatal reports whether a stop-times query failure for one
-// service day must fail the request. The requested service day (dayOffset 0)
-// always fails loud, and so does any canceled or timed-out request, so a client
-// never receives a 200 whose arrivals are silently missing. Only a ±1-day
-// window-spillover failure may be skipped.
+// windowDayFailureIsFatal reports whether a failure to load one service day's
+// stop times must fail the request. A failure on the requested service day
+// (dayOffset 0) always does, and so does a cancellation or timeout on any day.
+// Any other failure on a window-spillover day, from earliestServiceDayOffset
+// through tomorrow, is skipped, so a 200 can lack that day's arrivals.
 func windowDayFailureIsFatal(ctx context.Context, dayOffset int, err error) bool {
 	return dayOffset == 0 ||
 		ctx.Err() != nil ||
@@ -684,7 +683,7 @@ func (api *RestAPI) loadBatchedStopTimes(ctx context.Context, in multiStopArriva
 				if windowDayFailureIsFatal(ctx, dayOffset, err) {
 					return nil, err
 				}
-				reqLogger.Warn("failed to resolve services for window-spillover day, skipping",
+				reqLogger.Warn("failed to load stop times for window-spillover day, skipping",
 					slog.String("agency_id", group.agencyID),
 					slog.Int("day_offset", dayOffset),
 					slog.Any("error", err))
