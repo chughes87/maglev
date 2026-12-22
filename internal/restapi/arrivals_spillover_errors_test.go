@@ -3,6 +3,7 @@ package restapi
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -74,5 +75,57 @@ func TestArrivalsSpilloverServiceLookupTimeout(t *testing.T) {
 			assert.Equal(t, http.StatusGatewayTimeout, failed.Code)
 			assert.Empty(t, failed.Data.Entry.ArrivalsAndDepartures)
 		})
+	}
+}
+
+// TestArrivalsSpilloverStopTimesTimeout checks that a timeout while reading
+// yesterday's stop times fails the request, although other errors on that day
+// are skipped.
+func TestArrivalsSpilloverStopTimesTimeout(t *testing.T) {
+	for _, endpoint := range spilloverEndpoints() {
+		t.Run(endpoint.name, func(t *testing.T) {
+			api := createTestApiWithLoopTripData(t)
+			failingDB := &firstMatchFailureDB{
+				DBTX:       api.GtfsManager.GtfsDB.DB,
+				queryMatch: endpoint.stopTimesQuery,
+				failWith:   context.DeadlineExceeded,
+			}
+			api.GtfsManager.GtfsDB.Queries = gtfsdb.New(failingDB)
+
+			resp, _ := callAPIHandler[EntryResponse[stopTimesErrorEntry]](t, api, endpoint.url)
+			assert.Equal(t, http.StatusGatewayTimeout, resp.StatusCode)
+			assert.Equal(t, 1, failingDB.matches, "the request must stop at yesterday's failure")
+		})
+	}
+}
+
+// TestArrivalsSpilloverDatabaseErrorIsSkipped checks that a database error on
+// yesterday's service day, in either per-day query, still returns today's
+// arrivals.
+func TestArrivalsSpilloverDatabaseErrorIsSkipped(t *testing.T) {
+	for _, endpoint := range spilloverEndpoints() {
+		for _, query := range []struct{ name, match string }{
+			{"active-services", activeServicesQuery},
+			{"stop-times", endpoint.stopTimesQuery},
+		} {
+			t.Run(endpoint.name+"/"+query.name, func(t *testing.T) {
+				api := createTestApiWithLoopTripData(t)
+				resp, healthy := callAPIHandler[EntryResponse[stopTimesErrorEntry]](t, api, endpoint.url)
+				require.Equal(t, http.StatusOK, resp.StatusCode)
+				require.NotEmpty(t, healthy.Data.Entry.ArrivalsAndDepartures)
+
+				failingDB := &firstMatchFailureDB{
+					DBTX:       api.GtfsManager.GtfsDB.DB,
+					queryMatch: query.match,
+					failWith:   errors.New("injected spillover-day failure"),
+				}
+				api.GtfsManager.GtfsDB.Queries = gtfsdb.New(failingDB)
+
+				resp, partial := callAPIHandler[EntryResponse[stopTimesErrorEntry]](t, api, endpoint.url)
+				require.Greater(t, failingDB.matches, 1, "today's query must run after yesterday's fails")
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+				assert.Equal(t, healthy.Data.Entry.ArrivalsAndDepartures, partial.Data.Entry.ArrivalsAndDepartures)
+			})
+		}
 	}
 }
