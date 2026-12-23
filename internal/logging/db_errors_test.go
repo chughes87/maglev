@@ -1,4 +1,4 @@
-package restapi
+package logging
 
 import (
 	"bytes"
@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"maglev.onebusaway.org/internal/logging"
 )
 
 func TestWarnIfRealDBError(t *testing.T) {
@@ -60,12 +59,12 @@ func TestWarnIfRealDBError(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			logger := logging.NewStructuredLogger(&buf, slog.LevelDebug)
+			logger := NewStructuredLogger(&buf, slog.LevelDebug)
 			origLogger := slog.Default()
 			slog.SetDefault(logger)
 			defer slog.SetDefault(origLogger)
 
-			warnIfRealDBError(tc.err, tc.op, tc.attrs...)
+			WarnIfRealDBError(tc.err, tc.op, tc.attrs...)
 
 			output := buf.String()
 			if !tc.expectLog {
@@ -126,9 +125,9 @@ func TestLogQueryError(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			logger := logging.NewStructuredLogger(&buf, slog.LevelDebug)
+			logger := NewStructuredLogger(&buf, slog.LevelDebug)
 
-			logQueryError(logger, tc.msg, tc.err)
+			LogQueryError(logger, tc.msg, tc.err)
 
 			output := buf.String()
 			if !tc.expectLog {
