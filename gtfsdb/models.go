@@ -157,6 +157,7 @@ type Stop struct {
 	PlatformCode       sql.NullString
 	Direction          sql.NullString
 	ParentStation      sql.NullString
+	TtsStopName        sql.NullString
 }
 
 type StopAgency struct {
@@ -200,6 +201,17 @@ type StopsRtreeParent struct {
 type StopsRtreeRowid struct {
 	Rowid  int64
 	Nodeno interface{}
+}
+
+type Translation struct {
+	ID          int64
+	TableName   string
+	FieldName   string
+	Language    string
+	Translation string
+	RecordID    sql.NullString
+	RecordSubID sql.NullString
+	FieldValue  sql.NullString
 }
 
 type Trip struct {

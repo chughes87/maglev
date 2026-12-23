@@ -57,7 +57,7 @@ func (api *RestAPI) stopsForRouteHandler(w http.ResponseWriter, r *http.Request)
 
 	var serviceIDs []string
 	if filterByDate {
-		parsedDate, err := utils.ParseDate(timeParam, currentLocation)
+		serviceDay, err := utils.ParseServiceDate(timeParam, currentLocation)
 		if err != nil {
 			fieldErrors := map[string][]string{
 				"time": {`Invalid field value for field "time".`},
@@ -65,8 +65,7 @@ func (api *RestAPI) stopsForRouteHandler(w http.ResponseWriter, r *http.Request)
 			api.validationErrorResponse(w, r, fieldErrors)
 			return
 		}
-		formattedDate := parsedDate.Format("20060102")
-		serviceIDs, err = api.GtfsManager.GtfsDB.Queries.GetActiveServiceIDsForDate(ctx, formattedDate)
+		serviceIDs, err = api.GtfsManager.GtfsDB.Queries.GetActiveServiceIDsForDate(ctx, serviceDay.String())
 		if err != nil {
 			api.serverErrorResponse(w, r, err)
 			return
@@ -235,6 +234,7 @@ func buildStopsList(ctx context.Context, api *RestAPI, agencyID string, stops []
 			Parent:             parentStationID(agencyID, stop),
 			RouteIDs:           routeIdsString,
 			StaticRouteIDs:     routeIdsString,
+			TTSStopName:        nulls.StringOrEmpty(stop.TtsStopName),
 			WheelchairBoarding: utils.MapWheelchairBoarding(nulls.WheelchairBoardingOrUnknown(stop.WheelchairBoarding)),
 		})
 	}
@@ -362,10 +362,14 @@ func buildStopGroup(ctx context.Context, api *RestAPI, agencyID string, group di
 }
 
 // countHeadsigns counts how many of a direction's trips carry each headsign.
+// Trips without one are skipped, like Java (StopSequenceCollectionServiceImpl
+// .constructCollections), so they can't leave the direction without a name.
 func countHeadsigns(trips []gtfsdb.Trip) map[string]int {
 	headsignCounts := make(map[string]int)
 	for _, trip := range trips {
-		headsignCounts[nulls.StringOrEmpty(trip.TripHeadsign)]++
+		if headsign := nulls.StringOrEmpty(trip.TripHeadsign); headsign != "" {
+			headsignCounts[headsign]++
+		}
 	}
 	return headsignCounts
 }
