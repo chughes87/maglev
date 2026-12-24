@@ -12,6 +12,9 @@ document explains why there are so many and how to have fewer. Details are in:
   already extracted
 - [`tripstatus` and `arrivals`](narrow-interfaces-tripstatus.md), which are not
 
+For pictures first, see
+[before and after in diagrams](narrow-interfaces-diagrams.md).
+
 ## Summary
 
 | Package | Exported names now | Proposed | Confidence |
