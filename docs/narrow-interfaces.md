@@ -14,6 +14,8 @@ document explains why there are so many and how to have fewer. Details are in:
 
 For pictures first, see
 [before and after in diagrams](narrow-interfaces-diagrams.md).
+For documentation written as if the work were finished, see
+[the target architecture](target/README.md).
 
 ## Summary
 
