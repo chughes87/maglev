@@ -50,7 +50,7 @@ flowchart TB
         H["Handlers"]:::handler
     end
     A["arrivals.Finder<br/>about 12 names"]:::narrow
-    T["tripstatus.Calculator<br/>about 20 names"]:::narrow
+    T["tripstatus.Trips<br/>about 20 names"]:::narrow
     R["reference.Set<br/>7 names"]:::narrow
     S["situation.Set<br/>7 names"]:::narrow
     D["gtfs.Manager and gtfsdb<br/>real-time and static data"]:::inside
@@ -224,19 +224,18 @@ flowchart LR
     H["trip-details handler"]:::handler
 
     subgraph ts["tripstatus"]
-        C["Calculator"]:::narrow
+        C["Trips"]:::narrow
         T["Trip"]:::narrow
         Q1["Status"]:::narrow
         Q2["Situations"]:::narrow
         Q3["Schedule"]:::narrow
         P["Cache, vehicle, frequencies,<br/>date correction"]:::inside
         C -->|"creates"| T
-        T --> Q1 & Q2
-        C --> Q3
+        T --> Q1 & Q2 & Q3
         Q1 & Q2 & Q3 --> P
     end
 
-    H -->|"Trip(request)"| C
+    H -->|"Find(request)"| C
     classDef handler fill:#dbeafe,stroke:#1d4ed8,color:#111
     classDef step fill:#fee2e2,stroke:#b91c1c,color:#111
     classDef narrow fill:#d1fae5,stroke:#047857,color:#111
@@ -325,13 +324,15 @@ classDiagram
         +Trimmed
         +AddTo(refs, alerts)
     }
-    class Calculator["tripstatus.Calculator"] {
-        +Trip(ctx, Request) Trip
+    class Trips["tripstatus.Trips"] {
+        +Find(ctx, Request) Trip
     }
     class Trip["tripstatus.Trip"] {
+        +PublishedID() string
         +Canceled(ctx) bool
         +VehicleID() string
         +Status(ctx) TripStatus
+        +Schedule(ctx) Schedule
         +Situations(ctx) Set
         +AtStop(ctx, Stop) StopCall
     }
@@ -351,8 +352,8 @@ classDiagram
     class Manager["gtfs.Manager"]
 
     Finder --> Result
-    Finder --> Calculator
-    Calculator --> Trip
+    Finder --> Trips
+    Trips --> Trip
     Trip --> SitSet
     Result --> RefSet
     Result --> SitSet

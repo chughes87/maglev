@@ -14,9 +14,9 @@ questions. It works out each answer when first asked, and remembers it.
 
 ```mermaid
 flowchart LR
-    H["Handler or Finder"]:::caller -->|"Request"| C["Calculator"]:::public
+    H["Handler or Finder"]:::caller -->|"Request"| C["Trips"]:::public
     C -->|"creates"| T["Trip"]:::public
-    T --> Q["Status, AtStop,<br/>Situations, Frequency,<br/>and others"]:::public
+    T --> Q["Status, Schedule,<br/>AtStop, Situations,<br/>and others"]:::public
     Q --> I["Vehicle, delay, block,<br/>shape, date correction"]:::hidden
     C -. "shared cache" .- I
 
@@ -26,9 +26,9 @@ flowchart LR
 ```
 
 ```go
-calc := tripstatus.NewCalculator(api.GtfsManager, api.Clock)
-trip, err := calc.Trip(ctx, tripstatus.Request{
-	AgencyID: "X", TripID: "tA", Day: day, Location: loc, At: now,
+trips := tripstatus.NewTrips(api.GtfsManager, api.Clock)
+trip, err := trips.Find(ctx, tripstatus.Request{
+	AgencyID: "X", TripID: "tA", Location: loc, At: now,
 })
 status, err := trip.Status(ctx)
 ```
@@ -40,37 +40,29 @@ package tripstatus
 
 var ErrVehicleNotOnTrip = errors.New("vehicle is not on this trip")
 
-type Calculator struct{ /* no exported fields */ }
+type Trips struct{ /* no exported fields */ }
 
-func NewCalculator(manager *gtfs.Manager, clock clock.Clock) *Calculator
+func NewTrips(manager *gtfs.Manager, clock clock.Clock) *Trips
 
-func (c *Calculator) Trip(ctx context.Context, r Request) (*Trip, error)
-func (c *Calculator) Schedule(ctx context.Context, r Request) (*models.Schedule, error)
-func (c *Calculator) RunningDate(ctx context.Context, tripID string, at time.Time, loc *time.Location) (servicedate.Date, error)
-func (c *Calculator) ActiveTrip(ctx context.Context, tripID string, day servicedate.Date, at time.Time, loc *time.Location) (string, error)
-func (c *Calculator) LocateVehicle(ctx context.Context, agencyID, vehicleID string) (tripAgencyID, tripID string, found bool)
-func (c *Calculator) TripsInBounds(ctx context.Context, q BoundsQuery) ([]RunningTrip, error)
+func (ts *Trips) Find(ctx context.Context, r Request) (*Trip, error)
+func (ts *Trips) InBounds(ctx context.Context, bounds utils.CoordinateBounds, at time.Time) ([]*Trip, error)
+func (ts *Trips) LocateVehicle(ctx context.Context, agencyID, vehicleID string) (tripAgencyID, tripID string, found bool)
 
 type Request struct {
 	AgencyID, TripID string
-	Day              servicedate.Date
 	Location         *time.Location
 	At               time.Time
-	VehicleID        string // optional: the vehicle the client asked for
-}
-
-type BoundsQuery struct {
-	Bounds utils.CoordinateBounds
-	At     time.Time
-}
-
-type RunningTrip struct {
-	TripID string
-	Day    servicedate.Date
+	Day              servicedate.Date // optional: found from At if not set
+	VehicleID        string           // optional: the vehicle the client asked for
 }
 
 type Trip struct{ /* no exported fields */ }
 
+func (t *Trip) ID() string
+func (t *Trip) PublishedID() string
+func (t *Trip) ServiceStart() time.Time
+func (t *Trip) Active(ctx context.Context) (*Trip, error)
+func (t *Trip) Schedule(ctx context.Context) (*models.Schedule, error)
 func (t *Trip) Canceled(ctx context.Context) bool
 func (t *Trip) VehicleID() string
 func (t *Trip) Status(ctx context.Context) (*models.TripStatus, error)
@@ -94,25 +86,35 @@ type StopCall struct {
 }
 ```
 
-## Calculator
+## Trips
 
-Answers questions for one request, and holds that request's cache. Create one
-per request. Everything that needs trip status in that request must share it,
+Finds trips for one request, and holds that request's cache. Create one per
+request. Everything that needs trip status in that request must share it,
 including an `arrivals.Finder`, so that work on a block is done once.
 
 | Method | Question |
 | --- | --- |
-| `Trip` | What is happening on this trip? Returns `ErrVehicleNotOnTrip` if `VehicleID` is set and that vehicle isn't running it |
-| `Schedule` | What is this trip's timetable? |
-| `RunningDate` | Which service day is this trip running on now? After midnight, this can be yesterday |
-| `ActiveTrip` | Which trip is this trip's *block* on now? |
+| `Find` | What is happening on this trip? Returns `ErrVehicleNotOnTrip` if `VehicleID` is set and that vehicle isn't running it |
+| `InBounds` | Which trips are inside this box now, tracked or not? |
 | `LocateVehicle` | Which trip is this vehicle on? |
-| `TripsInBounds` | Which trips are inside this box now, tracked or not? |
+
+**Leave `Day` unset unless the client gave a service date.** `Find` then works
+out which day the trip is running on. After midnight, that can be yesterday.
+
+**Why `LocateVehicle` returns IDs and not a `Trip`.** A `Trip` needs a time. The
+time in the request can only be read in the agency's time zone, and the agency
+isn't known until the vehicle's trip is. So `trip-for-vehicle` locates the
+vehicle, reads the time, and then calls `Find`.
 
 ## Trip
 
 | Method | Answer | Notes |
 | --- | --- | --- |
+| `ID` | Its ID with no agency prefix | For `reference.Set` and queries |
+| `PublishedID` | Its ID as the API writes it, such as `X_tA` | For response models |
+| `ServiceStart` | When its service day starts | For `serviceDate`. Correct when clocks change |
+| `Active` | The trip its *block* is on now | The same trip if the block is on this one, or if that can't be determined |
+| `Schedule` | Its timetable | |
 | `Canceled` | Whether the trip is canceled | Arrivals leave canceled trips out |
 | `VehicleID` | The ID to publish for its vehicle, or `""` | Already has its agency prefix |
 | `Status` | Position, delay, next stop and the rest | Never `nil` without an error. An untracked trip gets a status for which `IsUntracked()` is true |
@@ -149,9 +151,9 @@ next.
 
 ## Errors
 
-`Trip` returns `ErrVehicleNotOnTrip`, which handlers turn into a 404. Other
+`Find` returns `ErrVehicleNotOnTrip`, which handlers turn into a 404. Other
 errors mean a lookup failed. Because work happens on demand, those can come from
-`Status` and not only from `Trip`.
+`Status` and not only from `Find`.
 
 ## Testing
 

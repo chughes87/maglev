@@ -34,7 +34,7 @@ flowchart TB
 ```
 
 ```go
-finder := arrivals.NewFinder(api.GtfsManager, calc)
+finder := arrivals.NewFinder(api.GtfsManager, trips)
 result, err := finder.ForStop(ctx, arrivals.StopQuery{
 	StopID: "75403", AgencyID: "1", Location: loc, At: now,
 	Window: arrivals.Window{Before: 5 * time.Minute, After: 35 * time.Minute},
@@ -51,7 +51,7 @@ var ErrNotFound = errors.New("no such arrival")
 
 type Finder struct{ /* no exported fields */ }
 
-func NewFinder(manager *gtfs.Manager, trips *tripstatus.Calculator) *Finder
+func NewFinder(manager *gtfs.Manager, trips *tripstatus.Trips) *Finder
 
 func (f *Finder) ForStop(ctx context.Context, q StopQuery) (*Result, error)
 func (f *Finder) ForStops(ctx context.Context, q StopsQuery) (*Result, error)
@@ -101,7 +101,7 @@ func (r *Result) AddTo(refs *reference.Set, alerts *situation.Set)
 
 ## Finder
 
-Create one per request, with that request's `tripstatus.Calculator`.
+Create one per request, with that request's `tripstatus.Trips`.
 
 | Method | Use it for |
 | --- | --- |
@@ -127,19 +127,23 @@ doesn't mention.
 ### Entry alerts and arrival alerts
 
 An entry's own `situationIds` covers its stops and routes, not the trips
-arriving. So read the IDs *before* calling `AddTo`:
+arriving. `references` covers both. **Use one `Set` for each:**
 
 ```go
-alerts := situation.NewSet(api.GtfsManager)
-err = finder.AddStopAlerts(ctx, alerts, stopID)
-err = finder.AddRouteAlerts(ctx, alerts, stopID)
-entryIDs := alerts.IDs() // the entry's situationIds
+entryAlerts := situation.NewSet(api.GtfsManager) // the entry's situationIds
+err = finder.AddStopAlerts(ctx, entryAlerts, stopID)
+err = finder.AddRouteAlerts(ctx, entryAlerts, stopID)
 
-result.AddTo(refs, alerts) // adds alerts on each arrival
-references.Situations = alerts.References(ctx)
+allAlerts := situation.NewSet(api.GtfsManager) // everything in references
+allAlerts.Merge(entryAlerts)
+result.AddTo(refs, allAlerts)
+
+entryIDs := entryAlerts.IDs()
+references.Situations = allAlerts.References(ctx)
 ```
 
-This is the one place where order matters.
+With a single `Set`, the entry's IDs would have to be read before calling
+`AddTo`, and nothing would fail if they weren't.
 
 ## Errors
 

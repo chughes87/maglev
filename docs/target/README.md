@@ -52,7 +52,7 @@ client asked for from `gtfsdb`.
 | --- | --- | --- | --- |
 | 1 | [`restapi`](handlers.md) | `RestAPI` and its handlers | Reads the request, asks the other packages, chooses the status code, writes JSON |
 | 2 | [`arrivals`](arrivals.md) | [`Finder`](arrivals.md#finder), [`Result`](arrivals.md#result) | Finds, predicts, sorts and limits arrivals |
-| 3 | [`tripstatus`](trip-status.md) | [`Calculator`](trip-status.md#calculator), [`Trip`](trip-status.md#trip) | Works out a vehicle's position, delay and next stop |
+| 3 | [`tripstatus`](trip-status.md) | [`Trips`](trip-status.md#trips), [`Trip`](trip-status.md#trip) | Works out a vehicle's position, delay and next stop |
 | 4 | [`situation`](situations.md) | [`Set`](situations.md#set) | Collects alerts and publishes them |
 | 5 | [`reference`](references.md) | [`Set`](references.md#set) | Looks up every stop, route, trip and agency a response names |
 | 6 | [`shapematch`](shape-matching.md) | Functions only | Places stops along a route's line |
@@ -67,7 +67,7 @@ client asked for from `gtfsdb`.
 3. **Logic returns errors, and handlers choose the status code.**
 4. **IDs passed between packages have no agency prefix.** `tA`, not `X_tA`.
    Prefixes are added when a response model is built.
-5. **Most objects live for one request.** Create a `Calculator`, `Finder` or
+5. **Most objects live for one request.** Create a `Trips`, `Finder` or
    either `Set` in the handler and let it go at the end. None is safe to share
    between goroutines. Only `gtfs.Manager` lives as long as the server.
 
@@ -80,7 +80,8 @@ sequenceDiagram
     participant H as Handler
     participant F as arrivals.Finder
     participant T as tripstatus.Trip
-    participant A as situation.Set
+    participant E as Entry alerts<br/>(situation.Set)
+    participant A as All alerts<br/>(situation.Set)
     participant R as reference.Set
 
     H->>H: Check the ID and parameters
@@ -92,11 +93,13 @@ sequenceDiagram
     end
     F-->>H: Result
     H->>F: AddStopAlerts, AddRouteAlerts
-    F->>A: Alerts for the stop itself
-    H->>H: Read the entry's alert IDs from the Set
+    F->>E: Alerts for the stop itself
+    H->>A: Merge the entry alerts
     H->>F: Result.AddTo(refs, alerts)
     F->>R: Stops, routes and trips mentioned
     F->>A: Alerts on each arrival
+    H->>E: IDs, for the entry
+    H->>A: References
     H->>R: Build
     R-->>H: References
     H->>H: Send JSON
@@ -142,6 +145,9 @@ documentation can't. These choices fill them, and are open to change:
 
 That makes 22 names in `tripstatus` and 15 in `arrivals`. The sketches
 estimated about 20 and about 12.
+
+An [object-oriented review](design-review.md) then changed `tripstatus` and how
+arrivals collect alerts. It also lists suggestions that are still open.
 
 ### Not settled
 

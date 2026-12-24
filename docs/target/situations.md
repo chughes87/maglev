@@ -64,7 +64,7 @@ An ordered set of alerts, each with the ID it is published under.
 share one `references` section. Use one `Set` and the IDs that `Merge` returns:
 
 ```go
-for _, trip := range trips {
+for _, trip := range running {
 	entry.SituationIDs = alerts.Merge(trip.Situations(ctx))
 }
 references.Situations = alerts.References(ctx)

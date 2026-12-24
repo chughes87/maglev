@@ -6,6 +6,10 @@ Part of [the overview](narrow-interfaces.md).
 tried. It is based on which names each caller uses and on reading those calls.
 Expect the details to change.
 
+**Some already have.** `Calculator` is now `Trips`, and several of its methods
+moved to `Trip`. See [the target page](target/trip-status.md) for the current
+interface, and [the design review](target/design-review.md) for why.
+
 ## Why `tripstatus` would export 56 names
 
 | Group | Names | Used by |

@@ -29,14 +29,14 @@ already written any 400 or 404 response when it returns `false`.
 ```go
 func (api *RestAPI) tripDetailsHandler(w http.ResponseWriter, r *http.Request) {
 	ctx := gtfsdb.WithReadMemo(r.Context())
-	calc := tripstatus.NewCalculator(api.GtfsManager, api.Clock)
+	trips := tripstatus.NewTrips(api.GtfsManager, api.Clock)
 
-	req, params, ok := api.parseTripDetails(ctx, w, r, calc)
+	req, params, ok := api.parseTripDetails(ctx, w, r)
 	if !ok {
 		return
 	}
 
-	trip, err := calc.Trip(ctx, req)
+	trip, err := trips.Find(ctx, req)
 	if errors.Is(err, tripstatus.ErrVehicleNotOnTrip) {
 		api.sendNotFound(w, r)
 		return
@@ -46,7 +46,7 @@ func (api *RestAPI) tripDetailsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	details, err := api.tripDetails(ctx, calc, trip, req, params)
+	details, err := api.tripDetails(ctx, trip, params)
 	if err != nil {
 		api.serverErrorResponse(w, r, err)
 		return
@@ -57,7 +57,7 @@ func (api *RestAPI) tripDetailsHandler(w http.ResponseWriter, r *http.Request) {
 		refs := reference.NewSet(api.GtfsManager, api.DirectionCalculator)
 		refs.AddAgency(req.AgencyID)
 		if params.IncludeTrip {
-			refs.AddTrip(req.TripID)
+			refs.AddTrip(trip.ID())
 		}
 		addMentioned(refs, details.Status, details.Schedule)
 		if references, err = refs.Build(ctx); err != nil {
@@ -70,13 +70,14 @@ func (api *RestAPI) tripDetailsHandler(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-`tripDetails` fills in the entry:
+`tripDetails` fills in the entry. It needs only the `Trip`, which knows its own ID,
+service day and timetable:
 
 ```go
-func (api *RestAPI) tripDetails(ctx context.Context, calc *tripstatus.Calculator, trip *tripstatus.Trip, req tripstatus.Request, params tripDetailsParams) (*models.TripDetails, error) {
+func (api *RestAPI) tripDetails(ctx context.Context, trip *tripstatus.Trip, params tripDetailsParams) (*models.TripDetails, error) {
 	details := &models.TripDetails{
-		TripID:       utils.FormCombinedID(req.AgencyID, req.TripID),
-		ServiceDate:  models.NewModelTime(req.Day.Start(req.Location)),
+		TripID:       trip.PublishedID(),
+		ServiceDate:  models.NewModelTime(trip.ServiceStart()),
 		SituationIDs: trip.Situations(ctx).IDs(),
 	}
 	var err error
@@ -99,8 +100,8 @@ func (api *RestAPI) tripDetails(ctx context.Context, calc *tripstatus.Calculator
 		}
 	}
 	if params.IncludeSchedule {
-		if details.Schedule, err = calc.Schedule(ctx, req); err != nil {
-			logging.ForComponent(ctx, "http_server").Warn("leaving out schedule", "tripID", req.TripID, "error", err)
+		if details.Schedule, err = trip.Schedule(ctx); err != nil {
+			logging.ForComponent(ctx, "http_server").Warn("leaving out schedule", "tripID", trip.ID(), "error", err)
 		}
 	}
 	return details, nil
