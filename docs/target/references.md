@@ -5,8 +5,48 @@
 
 [Architecture](README.md) › References
 
-This package answers: **what does this response mention?** Every response has a
-`references` section describing each stop, route, trip and agency it names.
+This package answers: **what does this response mention?** It builds the
+`references` section of a response.
+
+## Why responses have a `references` section
+
+**To avoid repeating details.** If 20 arrivals at a stop are on route 40, sending
+the route's name, color and agency with each one would repeat them 20 times.
+Instead, each arrival carries an ID, and `references` has the details once:
+
+```json
+{
+  "entry": {
+    "arrivalsAndDepartures": [
+      { "routeId": "1_40", "tripId": "1_tA" },
+      { "routeId": "1_40", "tripId": "1_tB" }
+    ]
+  },
+  "references": {
+    "routes":   [{ "id": "1_40", "shortName": "40", "agencyId": "1" }],
+    "trips":    [{ "id": "1_tA", "routeId": "1_40" }, { "id": "1_tB", "routeId": "1_40" }],
+    "agencies": [{ "id": "1", "name": "Metro Transit" }]
+  }
+}
+```
+
+This is simplified. Real responses have more fields.
+
+It works like footnotes. To show "40 – Metro Transit", an app looks up `1_40` in
+`routes`, then `1` in `agencies`, without making another request.
+
+The section is part of the OneBusAway API, and existing apps rely on it, so
+Maglev has to produce it.
+
+## Why it needs a package
+
+**The footnotes lead to each other.** A trip names a route, and a route names an
+agency. If one is missing, the app has an ID it can't look up.
+
+When each handler follows those links itself, some miss one. In
+[#2597](https://github.com/OneBusAway/maglev/issues/2597), `trip-details` left out
+agencies. With this package, a handler says only "I mentioned trip `tA`", and the
+route and agency are added for it.
 
 ## The idea
 
