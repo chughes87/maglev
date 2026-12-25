@@ -46,6 +46,44 @@ flowchart TB
 One arrow is left out to keep this readable: handlers also load the record the
 client asked for from `gtfsdb`.
 
+## The objects
+
+How the objects relate. Each one's page is linked in the table below.
+
+```mermaid
+flowchart TB
+    API["RestAPI<br/>(handlers)"]:::handler
+
+    subgraph request["Created for each request"]
+        Finder["arrivals.Finder"]:::logic
+        Result["arrivals.Result"]:::logic
+        Trips["tripstatus.Trips"]:::logic
+        Trip["tripstatus.Trip"]:::logic
+        Refs["reference.Set"]:::logic
+        Alerts["situation.Set"]:::logic
+    end
+
+    Manager["gtfs.Manager<br/>(one for the whole server)"]:::data
+    Queries["gtfsdb.Queries"]:::data
+
+    API -->|"creates"| Finder & Trips & Refs & Alerts
+    Finder -->|"returns"| Result
+    Finder -->|"uses"| Trips
+    Trips -->|"returns"| Trip
+    Trip -->|"returns"| Alerts
+    Result -->|"adds to"| Refs & Alerts
+    request ----> Manager
+    Manager -->|"holds"| Queries
+
+    classDef handler fill:#dbeafe,stroke:#1d4ed8,color:#111
+    classDef logic fill:#d1fae5,stroke:#047857,color:#111
+    classDef data fill:#f3f4f6,stroke:#6b7280,color:#111
+```
+
+The arrow from the large box means that the objects in it read from
+`gtfs.Manager`. `Result` is the exception: it only holds what `Finder` found.
+`shapematch` isn't shown because it has functions but no objects.
+
 ## The parts
 
 | | Package | Objects | What it does |
