@@ -15,7 +15,7 @@ An alert appears twice in a response: its ID on the entry, and its details in
 
 ```mermaid
 flowchart LR
-    M["gtfs.Manager<br/>GetAlertsForStop<br/>and others"]:::hidden -->|"alerts"| H["Handler"]:::caller
+    M["gtfs.Manager<br/>GetAlertsForStop<br/>and others"]:::hidden -->|"alerts"| H["tripdetails<br/>or arrivals"]:::caller
     H -->|"Add"| S["Set"]:::public
     S -->|"IDs"| E["entry.situationIds"]:::hidden
     S -->|"References"| R["references.situations"]:::hidden
@@ -65,7 +65,11 @@ share one `references` section. Use one `Set` and the IDs that `Merge` returns:
 
 ```go
 for _, trip := range running {
-	entry.SituationIDs = alerts.Merge(trip.Situations(ctx))
+	situations, err := trip.Situations(ctx)
+	if err != nil {
+		return err
+	}
+	entry.SituationIDs = alerts.Merge(situations)
 }
 references.Situations = alerts.References(ctx)
 ```

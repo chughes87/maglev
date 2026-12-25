@@ -5,89 +5,73 @@
 
 [Architecture](README.md) › Design review
 
-This reviews the target design from an object-oriented perspective. It borrows
-questions Sandi Metz asks in her books, but she had no part in it. For each
-object:
+The target design was reviewed from an object-oriented perspective. The review
+borrows questions Sandi Metz asks in her books, but she had no part in it:
 
-- Can you describe its job in one sentence, without "and"?
+- Can you describe an object's job in one sentence, without "and"?
 - Does its caller have to know something the object already knows?
 - Do the same values keep traveling together?
 - Does the caller have to remember an order?
 
-**The main finding:** objects knew things they made the handler say for them.
+## The result
 
-## Adopted
-
-| | Problem | Change |
-| --- | --- | --- |
-| 1 | The handler passed a `Calculator`, a `Trip` and a `Request` together, because `Trip` couldn't give its own ID, service day or timetable | `Trip` gained `ID`, `PublishedID`, `ServiceStart` and `Schedule` |
-| 2 | `Calculator` created trips, built timetables, chose dates, located vehicles *and* searched maps | It is now `Trips`, a collection that finds trips |
-| 3 | An entry's alert IDs had to be read before `AddTo`, because one `Set` had two jobs | Use two `Set`s and the existing `Merge` |
-
-### What moved
+**Handlers knew too much.** Each trip or arrivals handler created up to four
+objects and had to connect them correctly. Now it asks one object one question.
 
 ```mermaid
 flowchart LR
-    subgraph before["Before: Calculator"]
-        direction TB
-        a["Trip"]:::old
-        b["Schedule"]:::old
-        c["RunningDate"]:::old
-        d["ActiveTrip"]:::old
-        e["TripsInBounds"]:::old
-        f["LocateVehicle"]:::old
+    subgraph before["Before"]
+        direction LR
+        H1["Handler"]:::handler --> A1["tripstatus"]:::old & B1["arrivals"]:::old & C1["reference"]:::old & D1["situation"]:::old
     end
-    subgraph trips["After: Trips"]
-        direction TB
-        g["Find"]:::new
-        h["InBounds"]:::new
-        i["LocateVehicle"]:::new
-    end
-    subgraph trip["After: Trip"]
-        direction TB
-        j["Schedule"]:::new
-        k["Active"]:::new
-    end
-    a --> g
-    c -->|"now inside"| g
-    e -->|"returns Trips,<br/>not IDs"| h
-    f --> i
-    b --> j
-    d --> k
 
+    classDef handler fill:#dbeafe,stroke:#1d4ed8,color:#111
     classDef old fill:#fee2e2,stroke:#b91c1c,color:#111
+```
+
+```mermaid
+flowchart LR
+    subgraph after["After"]
+        direction LR
+        H2["Trip handlers"]:::handler --> T["tripdetails"]:::new
+        H3["Arrivals handlers"]:::handler --> B2["arrivals"]:::new
+        T & B2 --> A2["tripstatus"]:::new & C2["reference"]:::new & D2["situation"]:::new
+    end
+
+    classDef handler fill:#dbeafe,stroke:#1d4ed8,color:#111
     classDef new fill:#d1fae5,stroke:#047857,color:#111
 ```
 
-### What it does to a handler
+The work of combining objects hasn't gone away. It has moved somewhere that can
+be tested without HTTP, and where similar endpoints share it.
 
-```go
-// before
-TripID:      utils.FormCombinedID(req.AgencyID, req.TripID),
-ServiceDate: models.NewModelTime(req.Day.Start(req.Location)),
-details.Schedule, err = calc.Schedule(ctx, req)
+A single package for this, named something like `responses`, was considered and
+rejected. A name that generic says where code sits and not what it knows, so
+everything would end up in it.
 
-// after
-TripID:      trip.PublishedID(),
-ServiceDate: models.NewModelTime(trip.ServiceStart()),
-details.Schedule, err = trip.Schedule(ctx)
-```
+## What changed
 
-`tripstatus` still exports 22 names. The gain is that handlers know less, not
-that the package is smaller.
+| Problem | Change |
+| --- | --- |
+| Handlers created and connected `Trips`, `Finder` and two kinds of `Set` | New package [`tripdetails`](trip-details.md). [`arrivals`](arrivals.md) returns finished `references` |
+| Nothing could answer "what is running on this route?", so `trips-for-route` didn't fit the design | [`Trips.OnRoute`](trip-status.md#trips) |
+| Callers split published IDs such as `X_s1` to get back `s1`, which `Trip` already knew | `Trip.AddStatusTo` and `Trip.AddScheduleTo` |
+| `Canceled`, `AtStop` and `Situations` did lookups but couldn't report a failure, so a canceled bus could be listed as coming | They return an error |
+| The handler passed a `Calculator`, a `Trip` and a `Request` together, because `Trip` couldn't give its own ID, service day or timetable | `Trip` has `ID`, `PublishedID`, `ServiceStart` and `Schedule` |
+| `Calculator` created trips, built timetables, chose dates, located vehicles *and* searched maps | It is now `Trips`, a collection that finds trips |
+| An entry's alert IDs had to be read before adding others, because one `Set` had two jobs | One `Set` for the entry, and one for `references` |
+| `Finder.StopAgencies`, `AddStopAlerts` and `AddRouteAlerts` all took the same stop IDs | A private [group of stops](arrivals.md#groups-of-stops) inside `arrivals` |
+| Finding one arrival returned a list of one | `ForCall` returns a single arrival |
 
-`LocateVehicle` stays separate for a reason. See
-[Trips](trip-status.md#trips).
+`Trip.Active` was added in the first round and removed in the second. A listed
+trip's `Status` already describes the trip its bus is on now, so no caller needs
+to ask.
 
 ## Open
 
-None of these is in the design yet.
-
-| | Problem | Suggestion | When to decide |
-| --- | --- | --- | --- |
-| 4 | `StopAgencies`, `AddStopAlerts` and `AddRouteAlerts` are on `Finder`, but aren't about arrivals. All three take stop IDs | An object for a group of stops | After checking how the stop endpoints would use it. The object is a guess |
-| 5 | `AgencyID` and `Location` appear together in `Request`, `StopQuery` and `CallQuery` | One `Agency` value holding both, so one agency can't be paired with another's time zone | When writing `tripstatus` |
-| 6 | `ForCall` returns a `Result` that always holds one arrival, so callers write `result.Arrivals[0]` | Return a single arrival that has its own `AddTo` | When writing `arrivals` |
+| Problem | Suggestion |
+| --- | --- |
+| `AgencyID` and `Location` appear together in `tripstatus.Request`, so one agency could be paired with another's time zone | One `Agency` value holding both. Decide when writing `tripstatus` |
 
 ## Considered and left alone
 
@@ -96,4 +80,5 @@ None of these is in the design yet.
 | Logic packages return `models` types | A second set of types would be duplication, with no need for it yet |
 | `shapematch` is only functions | It has no state, so it doesn't need an object |
 | Packages depend on the whole `gtfs.Manager` | Tests load real feeds, so nothing needs a substitute. Add a small interface when something does |
-| Endpoint differences are `if` statements in handlers | One `if` in one handler is easier to follow than an option on a shared object |
+| Simple endpoints use `gtfsdb` and `reference.Set` directly | With one lookup, another layer would only pass the call along |
+| IDs are strings | A typed ID isn't a priority now |

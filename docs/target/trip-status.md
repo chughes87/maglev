@@ -14,7 +14,7 @@ questions. It works out each answer when first asked, and remembers it.
 
 ```mermaid
 flowchart LR
-    H["Handler or Finder"]:::caller -->|"Request"| C["Trips"]:::public
+    H["tripdetails<br/>or arrivals"]:::caller -->|"Request"| C["Trips"]:::public
     C -->|"creates"| T["Trip"]:::public
     T --> Q["Status, Schedule,<br/>AtStop, Situations,<br/>and others"]:::public
     Q --> I["Vehicle, delay, block,<br/>shape, date correction"]:::hidden
@@ -26,7 +26,7 @@ flowchart LR
 ```
 
 ```go
-trips := tripstatus.NewTrips(api.GtfsManager, api.Clock)
+trips := tripstatus.NewTrips(manager, clock)
 trip, err := trips.Find(ctx, tripstatus.Request{
 	AgencyID: "X", TripID: "tA", Location: loc, At: now,
 })
@@ -45,7 +45,8 @@ type Trips struct{ /* no exported fields */ }
 func NewTrips(manager *gtfs.Manager, clock clock.Clock) *Trips
 
 func (ts *Trips) Find(ctx context.Context, r Request) (*Trip, error)
-func (ts *Trips) InBounds(ctx context.Context, bounds utils.CoordinateBounds, at time.Time) ([]*Trip, error)
+func (ts *Trips) OnRoute(ctx context.Context, agencyID, routeID string, at time.Time) ([]*Trip, error)
+func (ts *Trips) InBounds(ctx context.Context, location *gtfs.LocationParams, at time.Time) ([]*Trip, error)
 func (ts *Trips) LocateVehicle(ctx context.Context, agencyID, vehicleID string) (tripAgencyID, tripID string, found bool)
 
 type Request struct {
@@ -61,15 +62,16 @@ type Trip struct{ /* no exported fields */ }
 func (t *Trip) ID() string
 func (t *Trip) PublishedID() string
 func (t *Trip) ServiceStart() time.Time
-func (t *Trip) Active(ctx context.Context) (*Trip, error)
 func (t *Trip) Schedule(ctx context.Context) (*models.Schedule, error)
-func (t *Trip) Canceled(ctx context.Context) bool
+func (t *Trip) Canceled(ctx context.Context) (bool, error)
 func (t *Trip) VehicleID() string
 func (t *Trip) Status(ctx context.Context) (*models.TripStatus, error)
-func (t *Trip) AtStop(ctx context.Context, s Stop) StopCall
-func (t *Trip) Situations(ctx context.Context) *situation.Set
+func (t *Trip) AtStop(ctx context.Context, s Stop) (StopCall, error)
+func (t *Trip) Situations(ctx context.Context) (*situation.Set, error)
 func (t *Trip) Frequency(ctx context.Context) (*models.Frequency, error)
 func (t *Trip) ScheduledNow(ctx context.Context) (bool, error)
+func (t *Trip) AddStatusTo(ctx context.Context, refs *reference.Set) error
+func (t *Trip) AddScheduleTo(ctx context.Context, refs *reference.Set) error
 
 type Stop struct {
 	StopID             string
@@ -88,13 +90,14 @@ type StopCall struct {
 
 ## Trips
 
-Finds trips for one request, and holds that request's cache. Create one per
-request. Everything that needs trip status in that request must share it,
-including an `arrivals.Finder`, so that work on a block is done once.
+Finds trips for one request, and holds that request's cache. `tripdetails` and
+`arrivals` each create one per request and use it for everything, so that work on a
+block is done once.
 
 | Method | Question |
 | --- | --- |
 | `Find` | What is happening on this trip? Returns `ErrVehicleNotOnTrip` if `VehicleID` is set and that vehicle isn't running it |
+| `OnRoute` | Which trips are running for this route now? See [below](#trips-on-a-route) |
 | `InBounds` | Which trips are inside this box now, tracked or not? |
 | `LocateVehicle` | Which trip is this vehicle on? |
 
@@ -103,17 +106,37 @@ out which day the trip is running on. After midnight, that can be yesterday.
 
 **Why `LocateVehicle` returns IDs and not a `Trip`.** A `Trip` needs a time. The
 time in the request can only be read in the agency's time zone, and the agency
-isn't known until the vehicle's trip is. So `trip-for-vehicle` locates the
-vehicle, reads the time, and then calls `Find`.
+isn't known until the vehicle's trip is. So `tripdetails` locates the vehicle,
+reads the time, and then calls `Find`.
+
+### Trips on a route
+
+`OnRoute` covers two cases where a trip isn't simply one row of the timetable.
+`Trip` handles both, so callers don't have to know about them.
+
+- **The bus is now on another route.** One bus can serve several routes in a day.
+  The route's own trip is listed, so its ID, schedule and alerts are that trip's.
+  Its `Status` describes the trip the bus is on now, and names it in
+  `activeTripId`.
+- **An extra run copies a scheduled trip.** The feed gives it an ID of its own,
+  which isn't in the timetable. `PublishedID` returns the extra run's ID, and `ID`
+  returns the ID of the trip it copies.
+
+### Lists load in batches
+
+`OnRoute` and `InBounds` can return hundreds of trips, so asking each one for its
+schedule must not run a query per trip. The trips from one call stay linked: the
+first time any of them needs stop times, frequencies or shapes, those are loaded
+for all of them. Callers don't have to prepare anything. The query budget tests in
+`restapi` check this.
 
 ## Trip
 
 | Method | Answer | Notes |
 | --- | --- | --- |
-| `ID` | Its ID with no agency prefix | For `reference.Set` and queries |
+| `ID` | Its ID in the timetable, with no agency prefix | For `reference.Set` and queries |
 | `PublishedID` | Its ID as the API writes it, such as `X_tA` | For response models |
 | `ServiceStart` | When its service day starts | For `serviceDate`. Correct when clocks change |
-| `Active` | The trip its *block* is on now | The same trip if the block is on this one, or if that can't be determined |
 | `Schedule` | Its timetable | |
 | `Canceled` | Whether the trip is canceled | Arrivals leave canceled trips out |
 | `VehicleID` | The ID to publish for its vehicle, or `""` | Already has its agency prefix |
@@ -122,6 +145,8 @@ vehicle, reads the time, and then calls `Find`.
 | `Situations` | Alerts for the trip as a whole | Not alerts for one of its stops |
 | `Frequency` | The frequency window that applies | `nil` for an ordinary trip |
 | `ScheduledNow` | Whether the timetable has it running now | Ignores live data |
+| `AddStatusTo` | Adds the stops and trip that its status names to a `reference.Set` | Call it only if the status is published |
+| `AddScheduleTo` | The same, for its schedule | Call it only if the schedule is published |
 
 ### Guarantees
 
@@ -151,9 +176,11 @@ next.
 
 ## Errors
 
-`Find` returns `ErrVehicleNotOnTrip`, which handlers turn into a 404. Other
-errors mean a lookup failed. Because work happens on demand, those can come from
-`Status` and not only from `Find`.
+`Find` returns `ErrVehicleNotOnTrip`, which `tripdetails` and `arrivals` turn into
+their own `ErrNotFound`. Other errors mean a lookup failed. Because work happens on
+demand, those can come from `Status` and not only from `Find`.
+
+**A failed lookup is never reported as an answer**, such as "not canceled".
 
 ## Testing
 
@@ -164,5 +191,5 @@ Static and live data must come from the same agency, or nothing matches.
 ## What doesn't belong here
 
 Lists of arrivals at a stop (use [`arrivals`](arrivals.md)), and choosing what
-an endpoint leaves out (use [the handler](handlers.md)). **Add a method to `Trip`
-only if two callers need it.**
+an endpoint leaves out (use [`tripdetails`](trip-details.md)). **Add a method to `Trip`
+only if two callers need it**, or if it needs something only `Trip` knows.

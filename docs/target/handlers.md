@@ -5,16 +5,16 @@
 
 [Architecture](README.md) › Handlers
 
-A handler turns an HTTP request into questions for the other packages, and their
-answers into JSON. **It contains no transit logic.**
+A handler turns an HTTP request into **one question**, and the answer into JSON.
+It knows about HTTP. It doesn't know how the answer is put together.
 
 ## What a handler does
 
 ```mermaid
 flowchart LR
-    P["1. Parse<br/>and validate"]:::h --> L["2. Load what<br/>was asked for"]:::h --> Q["3. Ask the<br/>logic packages"]:::h --> M["4. Say what the<br/>response mentions"]:::h --> S["5. Build references<br/>and send"]:::h
+    P["1. Parse<br/>and validate"]:::h --> Q["2. Ask one<br/>question"]:::h --> S["3. Send JSON"]:::h
     P -.->|"bad parameter"| E4["400"]:::e
-    L -.->|"no such record"| E404["404"]:::e
+    Q -.->|"not found"| E404["404"]:::e
     Q -.->|"failed"| E500["500"]:::e
 
     classDef h fill:#dbeafe,stroke:#1d4ed8,color:#111
@@ -23,112 +23,72 @@ flowchart LR
 
 ## A complete example
 
-This is the core of `trip-details`. Parsing is in `parseTripDetails`, which has
-already written any 400 or 404 response when it returns `false`.
+This is all of `trips-for-route`:
 
 ```go
-func (api *RestAPI) tripDetailsHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := gtfsdb.WithReadMemo(r.Context())
-	trips := tripstatus.NewTrips(api.GtfsManager, api.Clock)
-
-	req, params, ok := api.parseTripDetails(ctx, w, r)
+func (api *RestAPI) tripsForRouteHandler(w http.ResponseWriter, r *http.Request) {
+	query, ok := api.parseTripsForRoute(w, r)
 	if !ok {
 		return
 	}
-
-	trip, err := trips.Find(ctx, req)
-	if errors.Is(err, tripstatus.ErrVehicleNotOnTrip) {
-		api.sendNotFound(w, r)
-		return
-	}
+	trips, references, err := api.TripDetails.ForRoute(r.Context(), query)
 	if err != nil {
-		api.serverErrorResponse(w, r, err)
+		api.lookupErrorResponse(w, r, err)
 		return
 	}
-
-	details, err := api.tripDetails(ctx, trip, params)
-	if err != nil {
-		api.serverErrorResponse(w, r, err)
-		return
-	}
-
-	references := models.NewEmptyReferences()
-	if params.IncludeReferences {
-		refs := reference.NewSet(api.GtfsManager, api.DirectionCalculator)
-		refs.AddAgency(req.AgencyID)
-		if params.IncludeTrip {
-			refs.AddTrip(trip.ID())
-		}
-		addMentioned(refs, details.Status, details.Schedule)
-		if references, err = refs.Build(ctx); err != nil {
-			api.serverErrorResponse(w, r, err)
-			return
-		}
-		references.Situations = trip.Situations(ctx).References(ctx)
-	}
-	api.sendResponse(w, r, models.NewEntryResponse(details, *references, api.Clock))
+	api.sendResponse(w, r, models.NewListResponse(trips, *references, false, api.Clock))
 }
 ```
 
-`tripDetails` fills in the entry. It needs only the `Trip`, which knows its own ID,
-service day and timetable:
+`parseTripsForRoute` has already written the 400 response when it returns
+`false`. To see what happens inside `ForRoute`, read
+[Trip details](trip-details.md#a-complete-example).
 
-```go
-func (api *RestAPI) tripDetails(ctx context.Context, trip *tripstatus.Trip, params tripDetailsParams) (*models.TripDetails, error) {
-	details := &models.TripDetails{
-		TripID:       trip.PublishedID(),
-		ServiceDate:  models.NewModelTime(trip.ServiceStart()),
-		SituationIDs: trip.Situations(ctx).IDs(),
-	}
-	var err error
-	if details.Frequency, err = trip.Frequency(ctx); err != nil {
-		return nil, err
-	}
-	if params.IncludeStatus {
-		if details.Status, err = trip.Status(ctx); err != nil {
-			return nil, err
-		}
-		if details.Status.IsUntracked() {
-			// This endpoint has no status for a trip that isn't running.
-			running, err := trip.ScheduledNow(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if !running {
-				details.Status = nil
-			}
-		}
-	}
-	if params.IncludeSchedule {
-		if details.Schedule, err = trip.Schedule(ctx); err != nil {
-			logging.ForComponent(ctx, "http_server").Warn("leaving out schedule", "tripID", trip.ID(), "error", err)
-		}
-	}
-	return details, nil
-}
-```
+## Who to ask
 
-`addMentioned` is a small helper shared by the trip endpoints. It adds the stops
-and trips that a status and schedule name.
+| Endpoints | Ask |
+| --- | --- |
+| `trip-details`, `trip-for-vehicle`, `trips-for-route`, `trips-for-location` | `api.TripDetails`, a [`tripdetails.Finder`](trip-details.md) |
+| `arrivals-and-departures-for-stop`, `arrivals-and-departures-for-location`, `arrival-and-departure-for-stop` | `api.Arrivals`, an [`arrivals.Finder`](arrivals.md) |
+| Endpoints that publish records as they are, such as `stop`, `route` and `stops-for-route` | `gtfsdb` for the records, and a [`reference.Set`](references.md) |
 
-## Rules that belong here
+`RestAPI` creates both `Finder`s once, when the server starts.
 
-When endpoints differ, the difference goes in the handler. The logic packages
-don't have options for it. Examples:
+**Simple endpoints don't need a package.** With one lookup and one
+`reference.Set`, there is nothing to coordinate, and another layer would only
+pass the call along. If such a handler starts to combine several objects, move
+that work out.
 
-- `trip-details` drops an untracked status if the trip isn't running, as above.
-- With `includeTrip=false`, `trips-for-location` adds no trips to `references`,
-  while `trips-for-route` still adds linked ones.
-- `stops-for-agency` doesn't repeat its listed stops in `references`.
+## Times
+
+A client can send a time as a local date and time, with no time zone. The zone is
+the agency's, and a handler doesn't know the agency's zone without looking it up.
+So the work is split:
+
+1. **The handler checks the format** and returns a 400 if it is wrong. The result
+   is a `utils.RequestTime`.
+2. **The package it asks resolves it**, with `In(loc, now)`, once it knows the
+   agency. If the client sent no time, `In` returns `now`.
+
+Rules about what a client may write stay in the handler. For example, some
+endpoints treat `time=0` as "not sent", but `arrivals-and-departures-for-stop`
+treats it as 1970.
 
 ## Choosing the status code
 
-| Situation | Response | Function |
-| --- | --- | --- |
-| A parameter is malformed | 400 | `validationErrorResponse` |
-| The requested record doesn't exist | 404 | `dbErrorResponse` does this for a missing row |
-| `tripstatus.ErrVehicleNotOnTrip`, `arrivals.ErrNotFound` | 404 | `sendNotFound` |
-| Any other error | 500 | `serverErrorResponse` or `dbErrorResponse` |
+`lookupErrorResponse` does this for every handler that asks a `Finder`:
+
+| Error | Response |
+| --- | --- |
+| `tripdetails.ErrNotFound`, `arrivals.ErrNotFound` | 404 |
+| The client went away | The existing canceled response |
+| Anything else | 500 |
+
+Handlers use `validationErrorResponse` for a malformed parameter. Those that
+query `gtfsdb` directly use `dbErrorResponse`.
+
+Some choices are only about the response, and stay here. An example is
+`emptyReturnsNotFound`, which turns an empty result into a 404.
 
 ## Adding an endpoint
 
@@ -138,12 +98,12 @@ don't have options for it. Examples:
 2. Add the route in `routes.go` and a `<name>_handler.go` file.
 3. Parse with `internal/utils/api.go`, and validate with
    `internal/utils/validation.go`.
-4. Use the packages in [the overview](README.md#the-parts) for the answer. If
-   none can answer the question, add it to one of them, not to the handler.
-5. Add everything the response names to a `reference.Set`.
-6. Test with `createTestApi` and `callAPIHandler`.
+4. Ask one of the packages above. If none can answer the question, add a method to
+   the one it belongs in.
+5. Test parsing, the status code and the JSON with `createTestApi` and
+   `callAPIHandler`. Test the answer itself in its own package.
 
 ## What doesn't belong here
 
-Predictions, block or shape calculations, alert matching, and finding the
-related records for `references`.
+Creating a `tripstatus.Trips`, filling in an entry, combining alerts, or anything
+that needs a time zone.

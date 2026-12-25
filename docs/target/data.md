@@ -52,8 +52,8 @@ is really running the trip, use a [`tripstatus.Trip`](trip-status.md).
 sqlc generates `gtfsdb.Queries` from `gtfsdb/query.sql`. To add a query, edit
 that file and run `make models`. Don't edit the generated files.
 
-`gtfsdb.WithReadMemo(ctx)` lets one request reuse single-row lookups. Handlers
-turn it on, and code reads through it with `Queries.Memo(ctx)`.
+`gtfsdb.WithReadMemo(ctx)` lets one request reuse single-row lookups. `tripdetails`
+and `arrivals` turn it on, and code reads through it with `Queries.Memo(ctx)`.
 
 ## Three things to know
 

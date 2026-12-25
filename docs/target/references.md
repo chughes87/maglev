@@ -45,7 +45,7 @@ agency. If one is missing, the app has an ID it can't look up.
 
 When each handler follows those links itself, some miss one. In
 [#2597](https://github.com/OneBusAway/maglev/issues/2597), `trip-details` left out
-agencies. With this package, a handler says only "I mentioned trip `tA`", and the
+agencies. With this package, the caller says only "I mentioned trip `tA`", and the
 route and agency are added for it.
 
 ## The idea
@@ -55,7 +55,7 @@ records name in turn.
 
 ```mermaid
 flowchart LR
-    H["Handler"]:::caller -->|"AddTrip, AddStop,<br/>AddRoute, AddAgency"| S["Set"]:::public
+    H["tripdetails, arrivals,<br/>or a simple handler"]:::caller -->|"AddTrip, AddStop,<br/>AddRoute, AddAgency"| S["Set"]:::public
     S -->|"Build"| T["Trips"]:::hidden & ST["Stops"]:::hidden
     ST -->|"parent station"| ST
     T -->|"its route"| R["Routes"]:::hidden
@@ -74,7 +74,7 @@ refs.AddStop("X", "s1", "s2")
 references, err := refs.Build(ctx)
 ```
 
-Here the handler never mentions a route or agency, and `references` still
+Here the caller never mentions a route or agency, and `references` still
 contains the trip's route, the routes serving both stops, and all their agencies.
 
 ## Everything it exports
@@ -124,7 +124,7 @@ one.
 ## Situations
 
 `references.situations` comes from the [`situation`](situations.md) package. The
-two packages don't depend on each other, so the handler joins them:
+two packages don't depend on each other, so whoever uses both joins them:
 
 ```go
 references.Situations = alerts.References(ctx)
@@ -132,9 +132,9 @@ references.Situations = alerts.References(ctx)
 
 ## Changing what an endpoint includes
 
-- **Something is missing.** Add its ID in the handler. If a *link* is missing,
+- **Something is missing.** Add its ID where the entry is built. If a *link* is missing,
   such as from a stop to its routes, fix `Build`, which fixes every endpoint.
-- **Something is extra.** Don't add it, or filter the built result in the handler.
+- **Something is extra.** Don't add it, or filter the built result there.
   Don't add an option to `Set`.
 
 ## Testing

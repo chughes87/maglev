@@ -7,6 +7,9 @@ before and after narrowing.
 `situation` are already packages, and trip status and arrivals are still inside
 `restapi`. "After" is the proposal. Only `reference.Set` has been prototyped.
 
+**The proposal has changed since.** Handlers no longer create these objects
+themselves. See [the target architecture](target/README.md) for the current design.
+
 | Color | Meaning |
 | --- | --- |
 | Blue | A handler |
