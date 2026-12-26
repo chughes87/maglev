@@ -126,14 +126,15 @@ that are kept get one.
 ### Entry alerts and arrival alerts
 
 An entry's own `situationIds` covers its stops and routes, not the trips
-arriving. `references` covers both. So there is one `situation.Set` for each:
+arriving. `references` covers both. So the
+entry has a `situation.Set` of its own, as each arrival does, and they all go to
+the one `reference.Set`:
 
 ```go
 situationIDs := entryAlerts.IDs() // stops and routes only
 
-allAlerts.Merge(entryAlerts) // everything in references
-allAlerts.Merge(arrivalAlerts)
-references.Situations = allAlerts.References(ctx)
+refs.AddSituations(entryAlerts.Refs()...) // everything in references
+refs.AddSituations(arrivalAlerts.Refs()...)
 ```
 
 ### Groups of stops

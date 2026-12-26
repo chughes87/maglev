@@ -55,8 +55,9 @@ records name in turn.
 
 ```mermaid
 flowchart LR
-    H["tripdetails, arrivals,<br/>or a simple handler"]:::caller -->|"AddTrip, AddStop,<br/>AddRoute, AddAgency"| S["Set"]:::public
+    H["tripdetails, arrivals,<br/>or a simple handler"]:::caller -->|"AddTrip, AddStop,<br/>AddRoute, AddAgency,<br/>AddSituations"| S["Set"]:::public
     S -->|"Build"| T["Trips"]:::hidden & ST["Stops"]:::hidden
+    S -->|"Build"| AL["Situations"]:::hidden
     ST -->|"parent station"| ST
     T -->|"its route"| R["Routes"]:::hidden
     ST -->|"routes serving it"| R
@@ -90,6 +91,7 @@ func (s *Set) AddAgency(ids ...string)
 func (s *Set) AddRoute(ids ...string)
 func (s *Set) AddTrip(ids ...string)
 func (s *Set) AddStop(agencyID string, ids ...string)
+func (s *Set) AddSituations(refs ...situation.Ref)
 
 func (s *Set) Build(ctx context.Context) (*models.ReferencesModel, error)
 ```
@@ -102,6 +104,7 @@ Create one per response, and call `Build` once, at the end.
 | --- | --- |
 | `AddAgency`, `AddRoute`, `AddTrip` | A route's agency, and so a trip's, is looked up |
 | `AddStop` | Takes the agency whose prefix the response uses, because the same stop can be published under more than one |
+| `AddSituations` | Takes alerts from [`situation.Set.Refs`](situations.md#set) |
 | `Build` | Loads in batches, however many IDs were added |
 
 ### Guarantees
@@ -123,12 +126,16 @@ one.
 
 ## Situations
 
-`references.situations` comes from the [`situation`](situations.md) package. The
-two packages don't depend on each other, so whoever uses both joins them:
+`Build` fills in `references.situations` too. Add each entry's alerts where the
+entry is built:
 
 ```go
-references.Situations = alerts.References(ctx)
+entry.SituationIDs = alerts.IDs()
+refs.AddSituations(alerts.Refs()...)
 ```
+
+The [`situation`](situations.md) package decides each alert's ID and builds its
+record. `Set` only collects them, so that no caller can forget to publish them.
 
 ## Changing what an endpoint includes
 

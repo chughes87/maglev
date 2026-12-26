@@ -38,7 +38,11 @@ status, err := trip.Status(ctx)
 ```go
 package tripstatus
 
-var ErrVehicleNotOnTrip = errors.New("vehicle is not on this trip")
+var (
+	ErrTripNotFound     = errors.New("no such trip")
+	ErrNotInService     = errors.New("trip does not run on this day")
+	ErrVehicleNotOnTrip = errors.New("vehicle is not on this trip")
+)
 
 type Trips struct{ /* no exported fields */ }
 
@@ -53,7 +57,7 @@ type Request struct {
 	AgencyID, TripID string
 	Location         *time.Location
 	At               time.Time
-	Day              servicedate.Date // optional: found from At if not set
+	Day              servicedate.Date // optional: found from At if not set, or else the trip must run on it
 	VehicleID        string           // optional: the vehicle the client asked for
 }
 
@@ -64,10 +68,10 @@ func (t *Trip) PublishedID() string
 func (t *Trip) ServiceStart() time.Time
 func (t *Trip) Schedule(ctx context.Context) (*models.Schedule, error)
 func (t *Trip) Canceled(ctx context.Context) (bool, error)
-func (t *Trip) VehicleID() string
+func (t *Trip) VehicleID(ctx context.Context) (string, error)
 func (t *Trip) Status(ctx context.Context) (*models.TripStatus, error)
 func (t *Trip) AtStop(ctx context.Context, s Stop) (StopCall, error)
-func (t *Trip) Situations(ctx context.Context) (*situation.Set, error)
+func (t *Trip) Situations(ctx context.Context) *situation.Set
 func (t *Trip) Frequency(ctx context.Context) (*models.Frequency, error)
 func (t *Trip) ScheduledNow(ctx context.Context) (bool, error)
 func (t *Trip) AddStatusTo(ctx context.Context, refs *reference.Set) error
@@ -96,13 +100,14 @@ block is done once.
 
 | Method | Question |
 | --- | --- |
-| `Find` | What is happening on this trip? Returns `ErrVehicleNotOnTrip` if `VehicleID` is set and that vehicle isn't running it |
+| `Find` | What is happening on this trip? See [Errors](#errors) for when there is no answer |
 | `OnRoute` | Which trips are running for this route now? See [below](#trips-on-a-route) |
 | `InBounds` | Which trips are inside this box now, tracked or not? |
 | `LocateVehicle` | Which trip is this vehicle on? |
 
 **Leave `Day` unset unless the client gave a service date.** `Find` then works
-out which day the trip is running on. After midnight, that can be yesterday.
+out which day the trip is running on. After midnight, that can be yesterday. If
+`Day` is set, `Find` checks the calendar, and the trip must run on that day.
 
 **Why `LocateVehicle` returns IDs and not a `Trip`.** A `Trip` needs a time. The
 time in the request can only be read in the agency's time zone, and the agency
@@ -142,7 +147,7 @@ for all of them. Callers don't have to prepare anything. The query budget tests 
 | `VehicleID` | The ID to publish for its vehicle, or `""` | Already has its agency prefix |
 | `Status` | Position, delay, next stop and the rest | Never `nil` without an error. An untracked trip gets a status for which `IsUntracked()` is true |
 | `AtStop` | When it reaches one stop, and how far away it is | Cheaper than `Status` |
-| `Situations` | Alerts for the trip as a whole | Not alerts for one of its stops |
+| `Situations` | Alerts for the trip as a whole | Not alerts for one of its stops. This can't fail, because alerts are in memory |
 | `Frequency` | The frequency window that applies | `nil` for an ordinary trip |
 | `ScheduledNow` | Whether the timetable has it running now | Ignores live data |
 | `AddStatusTo` | Adds the stops and trip that its status names to a `reference.Set` | Call it only if the status is published |
@@ -155,6 +160,8 @@ for all of them. Callers don't have to prepare anything. The query budget tests 
 - **Answers agree.** They all use the same vehicle and the same delay.
 - **Dates are correct when clocks change.** `Status` already has its service
   date adjusted.
+- **What it names is known exactly.** `AddStatusTo` and `AddScheduleTo` use plain
+  IDs that were kept when the answer was built. They don't take published IDs apart.
 - **Results are shared.** Asking again returns the same value, so don't modify it.
 
 ## How a delay is found
@@ -176,9 +183,17 @@ next.
 
 ## Errors
 
-`Find` returns `ErrVehicleNotOnTrip`, which `tripdetails` and `arrivals` turn into
-their own `ErrNotFound`. Other errors mean a lookup failed. Because work happens on
-demand, those can come from `Status` and not only from `Find`.
+`Find` returns one of these when there is no trip to return:
+
+| Error | Meaning |
+| --- | --- |
+| `ErrTripNotFound` | The agency has no such trip |
+| `ErrNotInService` | `Day` is set, and the trip doesn't run on it |
+| `ErrVehicleNotOnTrip` | `VehicleID` is set, and that vehicle isn't running the trip |
+
+`tripdetails` and `arrivals` turn all three into their own `ErrNotFound`. Other
+errors mean a lookup failed. Because work happens on demand, those can come from
+`Status` and not only from `Find`.
 
 **A failed lookup is never reported as an answer**, such as "not canceled".
 
@@ -190,6 +205,7 @@ Static and live data must come from the same agency, or nothing matches.
 
 ## What doesn't belong here
 
-Lists of arrivals at a stop (use [`arrivals`](arrivals.md)), and choosing what
-an endpoint leaves out (use [`tripdetails`](trip-details.md)). **Add a method to `Trip`
+Lists of arrivals at a stop (use [`arrivals`](arrivals.md)), choosing what an
+endpoint leaves out (use [`tripdetails`](trip-details.md)), and measuring along a
+shape (use [`shapematch`](shape-matching.md)). **Add a method to `Trip`
 only if two callers need it**, or if it needs something only `Trip` knows.

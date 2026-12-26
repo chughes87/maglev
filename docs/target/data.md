@@ -1,6 +1,6 @@
 # Data: `gtfs` and `gtfsdb`
 
-> **Mostly existing code.** This work doesn't change these packages. See
+> **Mostly existing code.** This work hardly changes these packages. See
 > [what exists today](README.md#status).
 
 [Architecture](README.md) › Data
@@ -39,7 +39,8 @@ once. Common methods:
 | --- | --- |
 | Which vehicle is on this trip? | `GetVehicleForTrip` |
 | What delays are reported for it? | `GetTripUpdatesForTrip` |
-| Which alerts name this stop, route or trip? | `GetAlertsForStop`, `GetAlertsForRoute`, `GetAlertsForTrip` |
+| Which alerts name this stop or route? | `GetAlertsForStop`, `GetAlertsForRoute` |
+| Which alerts name this trip, its route or its agency? | `GetAlertsByIDs`. Use [`situation.ForTrip`](situations.md#set), which calls it |
 | Which stops are near here? | `GetStopsForLocation` |
 
 **Never modify anything it returns.** Requests share the same snapshot.
@@ -68,7 +69,7 @@ and `arrivals` turn it on, and code reads through it with `Queries.Memo(ctx)`.
 
 | Package | Contains |
 | --- | --- |
-| `models` | The JSON types, and functions that make them from database rows |
-| `servicedate` | Service days |
+| `models` | The JSON types, and functions that make them from database rows. Includes how wheelchair access is written |
+| `servicedate` | Service days, and `AgencyLocation`, which loads an agency's time zone |
 | `utils` | ID handling, request parsing and validation |
 | `gtfstest` | Loaded managers for tests |

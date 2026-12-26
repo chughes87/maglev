@@ -38,8 +38,10 @@ flowchart TB
     client --> restapi
     restapi --> tripdetails & arrivals
     restapi -->|"simple endpoints"| reference
-    tripdetails & arrivals --> tripstatus & situation & reference
+    tripdetails & arrivals --> tripstatus & reference
+    arrivals --> situation
     tripstatus --> situation & reference & shapematch
+    reference --> situation
     situation & reference --> data
 
     classDef handler fill:#dbeafe,stroke:#1d4ed8,color:#111
@@ -69,13 +71,17 @@ flowchart TB
         Trip["tripstatus.Trip"]:::logic
         Refs["reference.Set"]:::logic
         Alerts["situation.Set"]:::logic
+        Shape["shapematch.Shape"]:::logic
     end
 
     API -->|"asks"| Details & Finder
-    Details & Finder -->|"create"| Trips & Refs & Alerts
+    Details & Finder -->|"create"| Trips & Refs
+    Finder -->|"creates"| Alerts
     Trips -->|"returns"| Trip
     Trip -->|"adds to"| Refs
     Trip -->|"returns"| Alerts
+    Trip -->|"measures with"| Shape
+    Refs -->|"publishes"| Alerts
 
     classDef handler fill:#dbeafe,stroke:#1d4ed8,color:#111
     classDef answer fill:#fef3c7,stroke:#b45309,color:#111
@@ -83,8 +89,8 @@ flowchart TB
 ```
 
 Handlers for simple endpoints create a `reference.Set` themselves. Everything
-here reads from the one `gtfs.Manager`, which holds the `gtfsdb.Queries`.
-`shapematch` isn't shown because it has functions but no objects.
+here except `Shape` reads from the one `gtfs.Manager`, which holds the
+`gtfsdb.Queries`.
 
 ## The parts
 
@@ -94,9 +100,9 @@ here reads from the one `gtfs.Manager`, which holds the `gtfsdb.Queries`.
 | 2 | [`tripdetails`](trip-details.md) | [`Finder`](trip-details.md#finder) | Returns finished trip entries and their references |
 | 3 | [`arrivals`](arrivals.md) | [`Finder`](arrivals.md#finder) | Returns finished arrivals and their references |
 | 4 | [`tripstatus`](trip-status.md) | [`Trips`](trip-status.md#trips), [`Trip`](trip-status.md#trip) | Works out a vehicle's position, delay and next stop |
-| 5 | [`situation`](situations.md) | [`Set`](situations.md#set) | Collects alerts and publishes them |
-| 6 | [`reference`](references.md) | [`Set`](references.md#set) | Looks up every stop, route, trip and agency a response names |
-| 7 | [`shapematch`](shape-matching.md) | Functions only | Places stops along a route's line |
+| 5 | [`situation`](situations.md) | [`Set`](situations.md#set) | Decides which ID each alert is published under, and collects alerts |
+| 6 | [`reference`](references.md) | [`Set`](references.md#set) | Looks up every stop, route, trip and agency a response names, and publishes its alerts |
+| 7 | [`shapematch`](shape-matching.md) | [`Shape`](shape-matching.md#shape) | Says what is where along a trip's line |
 | 8 | [`gtfs` and `gtfsdb`](data.md) | `Manager`, `Queries` | Hold the live and scheduled data |
 
 ## Rules that hold everywhere
@@ -109,7 +115,8 @@ here reads from the one `gtfs.Manager`, which holds the `gtfsdb.Queries`.
    one function does both.
 4. **Logic returns errors, and handlers choose the status code.**
 5. **IDs passed between packages have no agency prefix.** `tA`, not `X_tA`.
-   Prefixes are added when a response model is built.
+   Prefixes are added when a response model is built, and never taken off again. An
+   agency ID can contain an underscore, so `{agency}_{id}` can't be split reliably.
 6. **Only three objects are shared between requests:** `gtfs.Manager` and the two
    `Finder`s. A `Trips`, `Trip` or `Set` belongs to one request, and isn't safe to
    share between goroutines.
@@ -137,6 +144,7 @@ sequenceDiagram
         F->>S: Alerts for the arrival
     end
     F->>S: Alerts for the stop and its routes
+    F->>R: AddSituations
     F->>R: Build
     R-->>F: References
     F-->>H: Arrivals and references
@@ -163,13 +171,20 @@ done.*
 
 | Part | Today |
 | --- | --- |
-| `reference` | A package on the fork, in the older 21-name form. `Set` is prototyped, not merged |
-| `situation` | A package on the fork, in the older 11-name form. `Set` is a sketch |
-| `tripdetails`, `arrivals`, `tripstatus` | Still inside `restapi`. A sketch |
-| `utils.RequestTime` | New. Today handlers pass the text around, or parse it twice |
+| `reference` | A package on the fork, in the older 21-name form. `Set` is prototyped |
+| `situation` | A package on the fork, in the older 11-name form. `Set` is prototyped |
+| `tripdetails` | Prototyped for `trip-details` only: `ForTrip` works |
+| `tripstatus` | Prototyped as far as `ForTrip` needs. `OnRoute`, `InBounds`, `LocateVehicle`, `AtStop`, `Canceled` and `VehicleID` aren't built |
+| `arrivals` | Still inside `restapi`. A sketch |
+| `utils.RequestTime` | Prototyped. Other handlers still pass the text around, or parse it twice |
 | `models.TripListEntry` | New. Replaces two identical types, `TripsForRouteListEntry` and `TripsForLocationListEntry` |
-| `shapematch` | Still inside `restapi`. The move was tried in a throwaway copy |
+| `shapematch` | Prototyped, with `Shape`. `restapi` still has its own copy |
 | `gtfs`, `gtfsdb` | Exist as described |
+
+The prototype is on the fork's [`prototype-trip-details`](https://github.com/chughes87/maglev/tree/prototype-trip-details) branch, with
+[its own docs](https://github.com/chughes87/maglev/tree/prototype-trip-details/docs/prototype). It isn't merged.
+[What it changed here](design-review.md#what-the-prototype-changed) is listed in the
+design review.
 
 ### Decided while writing these pages
 
@@ -184,7 +199,7 @@ documentation can't. These choices fill them, and are open to change:
 | One schedule type | `models.TripsSchedule` and `models.Schedule` produce the same JSON, so `Trip.Schedule` returns `models.Schedule` for every endpoint |
 | Fail the request if a reference lookup fails | Clients can't tell an incomplete response from a complete one. **Some endpoints change behavior**, so maintainers need to agree |
 
-That makes 24 names in `tripstatus`, 12 in `arrivals` and 12 in `tripdetails`.
+That makes 26 names in `tripstatus`, 12 in `arrivals` and 12 in `tripdetails`.
 
 An [object-oriented review](design-review.md) then moved the work of combining
 objects out of the handlers. That page lists what changed and why.
@@ -197,4 +212,5 @@ objects out of the handlers. That page lists what changed and why.
   `buildScheduleForTrip` and `buildScheduleFromMemory`. Compare how they behave
   before merging them.
 - **[Loading lists in batches](trip-status.md#lists-load-in-batches)** behind a
-  `Trip` is the hardest part to build, and hasn't been tried. Try it first.
+  `Trip` is the hardest part to build, and hasn't been tried. Try it next, with
+  `trips-for-route`.

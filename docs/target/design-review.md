@@ -56,7 +56,7 @@ everything would end up in it.
 | Handlers created and connected `Trips`, `Finder` and two kinds of `Set` | New package [`tripdetails`](trip-details.md). [`arrivals`](arrivals.md) returns finished `references` |
 | Nothing could answer "what is running on this route?", so `trips-for-route` didn't fit the design | [`Trips.OnRoute`](trip-status.md#trips) |
 | Callers split published IDs such as `X_s1` to get back `s1`, which `Trip` already knew | `Trip.AddStatusTo` and `Trip.AddScheduleTo` |
-| `Canceled`, `AtStop` and `Situations` did lookups but couldn't report a failure, so a canceled bus could be listed as coming | They return an error |
+| `Canceled`, `AtStop` and `Situations` did lookups but couldn't report a failure, so a canceled bus could be listed as coming | They return an error, except `Situations`, which [turned out](#what-the-prototype-changed) not to need one |
 | The handler passed a `Calculator`, a `Trip` and a `Request` together, because `Trip` couldn't give its own ID, service day or timetable | `Trip` has `ID`, `PublishedID`, `ServiceStart` and `Schedule` |
 | `Calculator` created trips, built timetables, chose dates, located vehicles *and* searched maps | It is now `Trips`, a collection that finds trips |
 | An entry's alert IDs had to be read before adding others, because one `Set` had two jobs | One `Set` for the entry, and one for `references` |
@@ -67,18 +67,42 @@ everything would end up in it.
 trip's `Status` already describes the trip its bus is on now, so no caller needs
 to ask.
 
+## What the prototype changed
+
+Building `trip-details` showed where the design was wrong. These pages now match
+what was built:
+
+| The design said | The prototype showed |
+| --- | --- |
+| `Trips.Find` has one error for "nothing here" | It needs three: no such trip, not running that day, and the vehicle isn't on this trip |
+| Nothing about who checks the calendar | `Find` does, when `Day` is set. `trip-details` and the single arrival both need it |
+| `Trip.Situations` can fail | It can't. `Find` has loaded all it needs, and alerts are in memory |
+| `Trip.VehicleID` takes no context | It has to look the vehicle up, so it takes one and can fail |
+| Whoever uses `reference` and `situation` joins them | `reference.Set` publishes alerts, so no caller can forget to |
+| A list needs a second `situation.Set` for `references` | It doesn't. `reference.Set` removes the duplicates |
+
+It also led to a review of the boundaries between packages, which moved four rules
+to the package that owns the subject:
+
+| Problem | Change |
+| --- | --- |
+| `tripstatus` walked a shape's points itself, with small steps from `shapematch` | [`Shape`](shape-matching.md) answers whole questions |
+| `AddStatusTo` split published IDs to find plain ones, which fails if an agency ID contains an underscore | `tripstatus` keeps the plain IDs as it builds each answer |
+| `Trip` built its own set of alerts | [`situation.ForTrip`](situations.md#set) |
+| Each package loaded an agency's time zone for itself | [`servicedate.AgencyLocation`](data.md#supporting-packages) |
+
 ## Open
 
 | Problem | Suggestion |
 | --- | --- |
-| `AgencyID` and `Location` appear together in `tripstatus.Request`, so one agency could be paired with another's time zone | One `Agency` value holding both. Decide when writing `tripstatus` |
+| `AgencyID` and `Location` appear together in `tripstatus.Request`, so one agency could be paired with another's time zone | One `Agency` value holding both. The prototype still passes them separately |
+| Handlers split the ID in the URL at its first underscore, so an agency ID that contains one always gets a 404 | Match the start of the ID against known agencies. This affects every endpoint, so raise it separately |
 
 ## Considered and left alone
 
 | Choice | Why it stays |
 | --- | --- |
 | Logic packages return `models` types | A second set of types would be duplication, with no need for it yet |
-| `shapematch` is only functions | It has no state, so it doesn't need an object |
 | Packages depend on the whole `gtfs.Manager` | Tests load real feeds, so nothing needs a substitute. Add a small interface when something does |
 | Simple endpoints use `gtfsdb` and `reference.Set` directly | With one lookup, another layer would only pass the call along |
 | IDs are strings | A typed ID isn't a priority now |

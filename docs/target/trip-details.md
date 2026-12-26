@@ -24,7 +24,7 @@ flowchart LR
     D["trips-for-location"]:::handler -->|"ForLocation"| F
     F["tripdetails.Finder"]:::public --> T["tripstatus"]:::other
     F --> R["reference.Set"]:::other
-    F --> S["situation.Set"]:::other
+    T -->|"alerts"| S["situation.Set"]:::other
 
     classDef handler fill:#dbeafe,stroke:#1d4ed8,color:#111
     classDef public fill:#d1fae5,stroke:#047857,color:#111
@@ -82,7 +82,7 @@ type LocationQuery struct {
 
 There is one for the whole server, and it is safe to use from many requests at
 once. It keeps nothing between calls: each call creates its own
-`tripstatus.Trips`, `reference.Set` and `situation.Set`.
+`tripstatus.Trips` and `reference.Set`.
 
 | Method | Returns | When there is nothing to return |
 | --- | --- | --- |
@@ -112,7 +112,7 @@ func (f *Finder) ForRoute(ctx context.Context, q RouteQuery) ([]models.TripListE
 	references := models.NewEmptyReferences()
 
 	loc, err := f.location(ctx, q.AgencyID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, ErrNotFound) {
 		return entries, references, nil // an unknown agency has no trips
 	}
 	if err != nil {
@@ -126,9 +126,8 @@ func (f *Finder) ForRoute(ctx context.Context, q RouteQuery) ([]models.TripListE
 	}
 
 	refs := reference.NewSet(f.manager, f.directions)
-	alerts := situation.NewSet(f.manager)
 	for _, trip := range trips {
-		entry, err := listEntry(ctx, trip, q.Include, refs, alerts)
+		entry, err := listEntry(ctx, trip, q.Include, refs)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -142,7 +141,6 @@ func (f *Finder) ForRoute(ctx context.Context, q RouteQuery) ([]models.TripListE
 		if references, err = refs.Build(ctx); err != nil {
 			return nil, nil, err
 		}
-		references.Situations = alerts.References(ctx)
 	}
 	return entries, references, nil
 }
@@ -151,15 +149,13 @@ func (f *Finder) ForRoute(ctx context.Context, q RouteQuery) ([]models.TripListE
 `ForLocation` builds its entries with the same helper:
 
 ```go
-func listEntry(ctx context.Context, trip *tripstatus.Trip, include Include, refs *reference.Set, alerts *situation.Set) (entry models.TripListEntry, err error) {
+func listEntry(ctx context.Context, trip *tripstatus.Trip, include Include, refs *reference.Set) (entry models.TripListEntry, err error) {
 	entry.TripId = trip.PublishedID()
 	entry.ServiceDate = trip.ServiceStart().UnixMilli()
 
-	situations, err := trip.Situations(ctx)
-	if err != nil {
-		return entry, err
-	}
-	entry.SituationIds = alerts.Merge(situations)
+	alerts := trip.Situations(ctx)
+	entry.SituationIds = alerts.IDs()
+	refs.AddSituations(alerts.Refs()...)
 
 	if entry.Frequency, err = trip.Frequency(ctx); err != nil {
 		return entry, err
@@ -195,7 +191,7 @@ These differences are deliberate, and this package is where they live.
 
 | Endpoint | Rule |
 | --- | --- |
-| `trip-details` | If the client names a service date and the trip doesn't run then, it isn't found |
+| `trip-details` | If the client names a service date and the trip doesn't run then, it isn't found. `Trips.Find` checks this |
 | `trip-details` | An untracked trip has no status unless `Trip.ScheduledNow` is true |
 | `trips-for-route` | With `includeTrip=false`, the listed trips are left out of `references`, but trips named by a status or schedule stay |
 | `trips-for-location` | With `includeTrip=false`, `references.trips` is empty. The trips' routes stay, so clear the list after `Build` |
@@ -214,9 +210,10 @@ separately.
 
 ## Errors
 
-`ErrNotFound` means the requested trip or vehicle doesn't exist, or the vehicle
-isn't running the trip. This includes `tripstatus.ErrVehicleNotOnTrip`, so
-handlers check for only one error. Any other error means a lookup failed.
+`ErrNotFound` means the requested trip or vehicle doesn't exist, the trip doesn't
+run on the day asked for, or the vehicle isn't running the trip. It covers
+[all three errors](trip-status.md#errors) from `Trips.Find`, so handlers check for
+only one. Any other error means a lookup failed.
 
 ## Testing
 
