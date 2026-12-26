@@ -62,8 +62,8 @@ flowchart TB
     API["RestAPI<br/>(handlers)"]:::handler
 
     subgraph server["One for the whole server"]
-        Details["tripdetails.Finder"]:::answer
-        Finder["arrivals.Finder"]:::answer
+        Details["tripdetails.Assembler"]:::answer
+        Arrivals["arrivals.Assembler"]:::answer
     end
 
     subgraph request["Created for each request"]
@@ -74,8 +74,8 @@ flowchart TB
         Shape["shapematch.Shape"]:::logic
     end
 
-    API -->|"asks"| Details & Finder
-    Details & Finder -->|"create"| Trips & Refs
+    API -->|"asks"| Details & Arrivals
+    Details & Arrivals -->|"create"| Trips & Refs
     Trips -->|"returns"| Trip
     Trip -->|"adds to"| Refs
     Trip -->|"returns"| Alerts
@@ -96,8 +96,8 @@ here except `Shape` and `Alerts` reads from the one `gtfs.Manager`, which holds 
 | | Package | Objects | What it does |
 | --- | --- | --- | --- |
 | 1 | [`restapi`](handlers.md) | `RestAPI` and its handlers | Reads the request, asks one question, chooses the status code, writes JSON |
-| 2 | [`tripdetails`](trip-details.md) | [`Finder`](trip-details.md#finder) | Returns finished trip entries and their references |
-| 3 | [`arrivals`](arrivals.md) | [`Finder`](arrivals.md#finder) | Returns finished arrivals and their references |
+| 2 | [`tripdetails`](trip-details.md) | [`Assembler`](trip-details.md#assembler) | Returns finished trip entries and their references |
+| 3 | [`arrivals`](arrivals.md) | [`Assembler`](arrivals.md#assembler) | Returns finished arrivals and their references |
 | 4 | [`tripstatus`](trip-status.md) | [`Trips`](trip-status.md#trips), [`Trip`](trip-status.md#trip) | Works out a vehicle's position, delay and next stop |
 | 5 | [`situation`](situations.md) | [`Alerts`](situations.md#alerts) | Decides which ID each alert is published under |
 | 6 | [`reference`](references.md) | [`Collector`](references.md#collector) | Looks up every stop, route, trip and agency a response names, and publishes its alerts |
@@ -117,7 +117,7 @@ here except `Shape` and `Alerts` reads from the one `gtfs.Manager`, which holds 
    Prefixes are added when a response model is built, and never taken off again. An
    agency ID can contain an underscore, so `{agency}_{id}` can't be split reliably.
 6. **Only three objects are shared between requests:** `gtfs.Manager` and the two
-   `Finder`s. A `Trips`, `Trip` or `Collector` belongs to one request, and isn't safe to
+   `Assembler`s. A `Trips`, `Trip` or `Collector` belongs to one request, and isn't safe to
    share between goroutines.
 
 ## One request, start to finish
@@ -127,7 +127,7 @@ here except `Shape` and `Alerts` reads from the one `gtfs.Manager`, which holds 
 ```mermaid
 sequenceDiagram
     participant H as Handler
-    participant F as arrivals.Finder
+    participant F as arrivals.Assembler
     participant T as tripstatus.Trip
     participant S as situation.Alerts
     participant R as reference.Collector

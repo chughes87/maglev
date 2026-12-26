@@ -17,7 +17,7 @@ flowchart TB
     L["arrivals-and-departures<br/>-for-location"]:::caller -->|"ForLocation"| F
     M["arrivals-and-departures<br/>-for-stop"]:::caller -->|"ForStop"| F
     O["arrival-and-departure<br/>-for-stop"]:::caller -->|"ForCall"| F
-    F["Finder"]:::public --> W["Find stop times<br/>in the window"]:::hidden
+    F["Assembler"]:::public --> W["Find stop times<br/>in the window"]:::hidden
     W --> P["Predict each one"]:::hidden
     P --> S["Sort, then apply the limit"]:::hidden
     S --> X["Add full status to<br/>those that remain"]:::hidden
@@ -47,13 +47,13 @@ package arrivals
 
 var ErrNotFound = errors.New("no such arrival")
 
-type Finder struct{ /* no exported fields */ }
+type Assembler struct{ /* no exported fields */ }
 
-func NewFinder(manager *gtfs.Manager, directions *gtfs.AdvancedDirectionCalculator, clock clock.Clock) *Finder
+func NewAssembler(manager *gtfs.Manager, directions *gtfs.AdvancedDirectionCalculator, clock clock.Clock) *Assembler
 
-func (f *Finder) ForStop(ctx context.Context, q StopQuery) (*StopArrivals, *models.ReferencesModel, error)
-func (f *Finder) ForLocation(ctx context.Context, q LocationQuery) (*LocationArrivals, *models.ReferencesModel, error)
-func (f *Finder) ForCall(ctx context.Context, q CallQuery) (*models.ArrivalAndDeparture, *models.ReferencesModel, error)
+func (a *Assembler) ForStop(ctx context.Context, q StopQuery) (*StopArrivals, *models.ReferencesModel, error)
+func (a *Assembler) ForLocation(ctx context.Context, q LocationQuery) (*LocationArrivals, *models.ReferencesModel, error)
+func (a *Assembler) ForCall(ctx context.Context, q CallQuery) (*models.ArrivalAndDeparture, *models.ReferencesModel, error)
 
 type Window struct {
 	Before, After                   time.Duration
@@ -101,7 +101,7 @@ type LocationArrivals struct {
 }
 ```
 
-## Finder
+## Assembler
 
 There is one for the whole server, and it is safe to use from many requests at
 once. Each call creates its own `tripstatus.Trips` and `reference.Collector`.

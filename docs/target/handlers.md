@@ -48,11 +48,11 @@ func (api *RestAPI) tripsForRouteHandler(w http.ResponseWriter, r *http.Request)
 
 | Endpoints | Ask |
 | --- | --- |
-| `trip-details`, `trip-for-vehicle`, `trips-for-route`, `trips-for-location` | `api.TripDetails`, a [`tripdetails.Finder`](trip-details.md) |
-| `arrivals-and-departures-for-stop`, `arrivals-and-departures-for-location`, `arrival-and-departure-for-stop` | `api.Arrivals`, an [`arrivals.Finder`](arrivals.md) |
+| `trip-details`, `trip-for-vehicle`, `trips-for-route`, `trips-for-location` | `api.TripDetails`, a [`tripdetails.Assembler`](trip-details.md) |
+| `arrivals-and-departures-for-stop`, `arrivals-and-departures-for-location`, `arrival-and-departure-for-stop` | `api.Arrivals`, an [`arrivals.Assembler`](arrivals.md) |
 | Endpoints that publish records as they are, such as `stop`, `route` and `stops-for-route` | `gtfsdb` for the records, and a [`reference.Collector`](references.md) |
 
-`RestAPI` creates both `Finder`s once, when the server starts.
+`RestAPI` creates both `Assembler`s once, when the server starts.
 
 **Simple endpoints don't need a package.** With one lookup and one
 `reference.Collector`, there is nothing to coordinate, and another layer would only
@@ -76,7 +76,7 @@ treats it as 1970.
 
 ## Choosing the status code
 
-`lookupErrorResponse` does this for every handler that asks a `Finder`:
+`lookupErrorResponse` does this for every handler that asks an `Assembler`:
 
 | Error | Response |
 | --- | --- |

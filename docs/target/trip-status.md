@@ -27,8 +27,9 @@ flowchart LR
 
 ```go
 trips := tripstatus.NewTrips(manager, clock)
+agency, err := trips.Agency(ctx, "X")
 trip, err := trips.Find(ctx, tripstatus.Request{
-	AgencyID: "X", TripID: "tA", Location: loc, At: now,
+	Agency: agency, TripID: "tA", At: now,
 })
 status, err := trip.Status(ctx)
 ```
@@ -39,6 +40,7 @@ status, err := trip.Status(ctx)
 package tripstatus
 
 var (
+	ErrAgencyNotFound   = errors.New("no such agency")
 	ErrTripNotFound     = errors.New("no such trip")
 	ErrNotInService     = errors.New("trip does not run on this day")
 	ErrVehicleNotOnTrip = errors.New("vehicle is not on this trip")
@@ -48,17 +50,22 @@ type Trips struct{ /* no exported fields */ }
 
 func NewTrips(manager *gtfs.Manager, clock clock.Clock) *Trips
 
+func (ts *Trips) Agency(ctx context.Context, id string) (Agency, error)
 func (ts *Trips) Find(ctx context.Context, r Request) (*Trip, error)
-func (ts *Trips) OnRoute(ctx context.Context, agencyID, routeID string, at time.Time) ([]*Trip, error)
+func (ts *Trips) OnRoute(ctx context.Context, agency Agency, routeID string, at time.Time) ([]*Trip, error)
 func (ts *Trips) InBounds(ctx context.Context, location *gtfs.LocationParams, at time.Time) ([]*Trip, error)
 func (ts *Trips) LocateVehicle(ctx context.Context, agencyID, vehicleID string) (tripAgencyID, tripID string, found bool)
 
+type Agency struct{ /* an ID and its time zone. No exported fields */ }
+
+func (a Agency) Location() *time.Location
+
 type Request struct {
-	AgencyID, TripID string
-	Location         *time.Location
-	At               time.Time
-	Day              servicedate.Date // optional: found from At if not set, or else the trip must run on it
-	VehicleID        string           // optional: the vehicle the client asked for
+	Agency    Agency // from Trips.Agency
+	TripID    string // no agency prefix
+	At        time.Time
+	Day       servicedate.Date // optional: found from At if not set, or else the trip must run on it
+	VehicleID string           // optional: the vehicle the client asked for
 }
 
 type Trip struct{ /* no exported fields */ }
@@ -100,6 +107,7 @@ block is done once.
 
 | Method | Question |
 | --- | --- |
+| `Agency` | Which agency is this, and what is its time zone? The two always travel together, so they can't be mismatched |
 | `Find` | What is happening on this trip? See [Errors](#errors) for when there is no answer |
 | `OnRoute` | Which trips are running for this route now? See [below](#trips-on-a-route) |
 | `InBounds` | Which trips are inside this box now, tracked or not? |
@@ -164,6 +172,21 @@ for all of them. Callers don't have to prepare anything. The query budget tests 
   IDs that were kept when the answer was built. They don't take published IDs apart.
 - **Results are shared.** Asking again returns the same value, so don't modify it.
 
+## Inside
+
+`Trips` finds a trip and connects these private types. Each answers one question, and
+uses only those above it:
+
+| Type | Question |
+| --- | --- |
+| `serviceDays` | Which service day is a trip on, and does it run then? |
+| `timetable` | What does the static feed say about a trip? |
+| `blocks` | Which trips does one bus run in a row, and where should it be now? |
+| `tripUpdates` | Which live updates belong to which bus, and are they too old? |
+| `deviations` | How early or late is it? |
+| `vehicles` | Which bus is running this trip? |
+| `statusBuilder` | What status should be published? |
+
 ## How a delay is found
 
 ```mermaid
@@ -183,15 +206,17 @@ next.
 
 ## Errors
 
-`Find` returns one of these when there is no trip to return:
+`Agency` returns the first of these, and `Find` the others, when there is nothing to
+return:
 
 | Error | Meaning |
 | --- | --- |
+| `ErrAgencyNotFound` | There is no such agency |
 | `ErrTripNotFound` | The agency has no such trip |
 | `ErrNotInService` | `Day` is set, and the trip doesn't run on it |
 | `ErrVehicleNotOnTrip` | `VehicleID` is set, and that vehicle isn't running the trip |
 
-`tripdetails` and `arrivals` turn all three into their own `ErrNotFound`. Other
+`tripdetails` and `arrivals` turn all four into their own `ErrNotFound`. Other
 errors mean a lookup failed. Because work happens on demand, those can come from
 `Status` and not only from `Find`.
 

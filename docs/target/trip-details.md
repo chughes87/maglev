@@ -22,7 +22,7 @@ flowchart LR
     B["trip-for-vehicle"]:::handler -->|"ForVehicle"| F
     C["trips-for-route"]:::handler -->|"ForRoute"| F
     D["trips-for-location"]:::handler -->|"ForLocation"| F
-    F["tripdetails.Finder"]:::public --> T["tripstatus"]:::other
+    F["tripdetails.Assembler"]:::public --> T["tripstatus"]:::other
     F --> R["reference.Collector"]:::other
     T -->|"alerts"| S["situation.Alerts"]:::other
 
@@ -38,14 +38,14 @@ package tripdetails
 
 var ErrNotFound = errors.New("no such trip")
 
-type Finder struct{ /* no exported fields */ }
+type Assembler struct{ /* no exported fields */ }
 
-func NewFinder(manager *gtfs.Manager, directions *gtfs.AdvancedDirectionCalculator, clock clock.Clock) *Finder
+func NewAssembler(manager *gtfs.Manager, directions *gtfs.AdvancedDirectionCalculator, clock clock.Clock) *Assembler
 
-func (f *Finder) ForTrip(ctx context.Context, q TripQuery) (*models.TripDetails, *models.ReferencesModel, error)
-func (f *Finder) ForVehicle(ctx context.Context, q VehicleQuery) (*models.TripDetails, *models.ReferencesModel, error)
-func (f *Finder) ForRoute(ctx context.Context, q RouteQuery) ([]models.TripListEntry, *models.ReferencesModel, error)
-func (f *Finder) ForLocation(ctx context.Context, q LocationQuery) ([]models.TripListEntry, *models.ReferencesModel, error)
+func (a *Assembler) ForTrip(ctx context.Context, q TripQuery) (*models.TripDetails, *models.ReferencesModel, error)
+func (a *Assembler) ForVehicle(ctx context.Context, q VehicleQuery) (*models.TripDetails, *models.ReferencesModel, error)
+func (a *Assembler) ForRoute(ctx context.Context, q RouteQuery) ([]models.TripListEntry, *models.ReferencesModel, error)
+func (a *Assembler) ForLocation(ctx context.Context, q LocationQuery) ([]models.TripListEntry, *models.ReferencesModel, error)
 
 // Include says which optional parts the client asked for.
 type Include struct {
@@ -78,7 +78,7 @@ type LocationQuery struct {
 }
 ```
 
-## Finder
+## Assembler
 
 There is one for the whole server, and it is safe to use from many requests at
 once. It keeps nothing between calls: each call creates its own
@@ -97,7 +97,7 @@ it is empty.
 ### Times
 
 A query carries the time as the client wrote it, in a
-[`utils.RequestTime`](handlers.md#times). `Finder` turns it into an actual time
+[`utils.RequestTime`](handlers.md#times). `Assembler` turns it into an actual time
 once it knows the agency, and so the time zone.
 
 ## A complete example
@@ -106,27 +106,28 @@ This is all of `trips-for-route` except its helpers. Today it is a handler of
 about 450 lines, because it also finds the trips itself.
 
 ```go
-func (f *Finder) ForRoute(ctx context.Context, q RouteQuery) ([]models.TripListEntry, *models.ReferencesModel, error) {
+func (a *Assembler) ForRoute(ctx context.Context, q RouteQuery) ([]models.TripListEntry, *models.ReferencesModel, error) {
 	ctx = gtfsdb.WithReadMemo(ctx)
 	entries := []models.TripListEntry{}
 	references := models.NewEmptyReferences()
 
-	loc, err := f.location(ctx, q.AgencyID)
-	if errors.Is(err, ErrNotFound) {
+	trips := tripstatus.NewTrips(a.manager, a.clock)
+	agency, err := trips.Agency(ctx, q.AgencyID)
+	if errors.Is(err, tripstatus.ErrAgencyNotFound) {
 		return entries, references, nil // an unknown agency has no trips
 	}
 	if err != nil {
 		return nil, nil, err
 	}
 
-	at := q.Time.In(loc, f.clock.Now())
-	trips, err := tripstatus.NewTrips(f.manager, f.clock).OnRoute(ctx, q.AgencyID, q.RouteID, at)
+	at := q.Time.In(agency.Location(), a.clock.Now())
+	running, err := trips.OnRoute(ctx, agency, q.RouteID, at)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	refs := reference.NewCollector(f.manager, f.directions)
-	for _, trip := range trips {
+	refs := reference.NewCollector(a.manager, a.directions)
+	for _, trip := range running {
 		entry, err := listEntry(ctx, trip, q.Include, refs)
 		if err != nil {
 			return nil, nil, err
@@ -212,12 +213,12 @@ separately.
 
 `ErrNotFound` means the requested trip or vehicle doesn't exist, the trip doesn't
 run on the day asked for, or the vehicle isn't running the trip. It covers
-[all three errors](trip-status.md#errors) from `Trips.Find`, so handlers check for
+[all four errors](trip-status.md#errors) from `tripstatus`, so handlers check for
 only one. Any other error means a lookup failed.
 
 ## Testing
 
-Call `Finder` directly and check the entries and `references` together. No HTTP
+Call `Assembler` directly and check the entries and `references` together. No HTTP
 is needed. The most useful check is that every ID in an entry has a record in
 `references`.
 

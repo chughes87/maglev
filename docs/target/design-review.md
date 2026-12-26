@@ -53,7 +53,7 @@ everything would end up in it.
 
 | Problem | Change |
 | --- | --- |
-| Handlers created and connected `Trips`, `Finder`, the references and the alerts | New package [`tripdetails`](trip-details.md). [`arrivals`](arrivals.md) returns finished `references` |
+| Handlers created and connected `Trips`, a `Finder`, the references and the alerts | New package [`tripdetails`](trip-details.md). [`arrivals`](arrivals.md) returns finished `references` |
 | Nothing could answer "what is running on this route?", so `trips-for-route` didn't fit the design | [`Trips.OnRoute`](trip-status.md#trips) |
 | Callers split published IDs such as `X_s1` to get back `s1`, which `Trip` already knew | `Trip.AddStatusTo` and `Trip.AddScheduleTo` |
 | `Canceled`, `AtStop` and `Situations` did lookups but couldn't report a failure, so a canceled bus could be listed as coming | They return an error, except `Situations`, which [turned out](#what-the-prototype-changed) not to need one |
@@ -92,11 +92,18 @@ to the package that owns the subject:
 | `Trip` built its own set of alerts | [`situation.ForTrip`](situations.md#alerts) |
 | Each package loaded an agency's time zone for itself | [`servicedate.AgencyLocation`](data.md#supporting-packages) |
 
+A review of the prototype then led to three more changes:
+
+| Problem | Change |
+| --- | --- |
+| `Finder` did much more than find. It decided what to leave out, built the entry and collected its references | It is now `Assembler`, in both `tripdetails` and `arrivals`. `tripstatus` does the finding |
+| An agency's ID and time zone were passed separately, so one agency could be paired with another's zone | [`Trips.Agency`](trip-status.md#trips) returns both as one `Agency` |
+| `Trips` had 84 methods, so nothing inside `tripstatus` had a boundary | [Private types](trip-status.md#inside) that each answer one question |
+
 ## Open
 
 | Problem | Suggestion |
 | --- | --- |
-| `AgencyID` and `Location` appear together in `tripstatus.Request`, so one agency could be paired with another's time zone | One `Agency` value holding both. The prototype still passes them separately |
 | Handlers split the ID in the URL at its first underscore, so an agency ID that contains one always gets a 404 | Match the start of the ID against known agencies. This affects every endpoint, so raise it separately |
 
 ## Considered and left alone
