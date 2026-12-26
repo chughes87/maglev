@@ -1,24 +1,28 @@
-# Trip status: `tripstatus`
+# Trips: `tripstatus`
 
-> **Target design.** This describes the finished work, and most of it is not
-> built yet. See [what exists today](README.md#status).
+> **Target design.** `Describe`, `Find`, `Trip` and `Run` are prototyped for
+> `trip-details`, and the rest is not built yet. See [what exists
+> today](README.md#status).
 
-[Architecture](README.md) › Trip status
+[Architecture](README.md) › Trips
 
-This package answers: **where is this bus, and how late is it?**
+This package answers: **what does the API say about this trip, and where is its bus?**
 
 ## The idea
 
-A `Trip` is one trip, on one service day, seen at one moment. You ask it
-questions. It works out each answer when first asked, and remembers it.
+Each trip endpoint asks one question, and gets a finished entry with a list of what
+the entry mentions.
 
 ```mermaid
 flowchart LR
-    H["tripdetails<br/>or arrivals"]:::caller -->|"Request"| C["Trips"]:::public
-    C -->|"creates"| T["Trip"]:::public
-    T --> Q["Status, Schedule,<br/>AtStop, Situations,<br/>and others"]:::public
-    Q --> I["Vehicle, delay, block,<br/>shape, date correction"]:::hidden
-    C -. "shared cache" .- I
+    A["trip-details"]:::caller -->|"Describe"| C
+    B["trip-for-vehicle"]:::caller -->|"DescribeVehicle"| C
+    D["trips-for-route"]:::caller -->|"DescribeRoute"| C
+    E["trips-for-location"]:::caller -->|"DescribeLocation"| C
+    F["arrivals"]:::caller -->|"Find"| C
+    C["Trips"]:::public --> T["Trip<br/>the timetable"]:::public
+    C --> R["Run<br/>the bus"]:::public
+    T & R --> I["Private types"]:::hidden
 
     classDef caller fill:#dbeafe,stroke:#1d4ed8,color:#111
     classDef public fill:#d1fae5,stroke:#047857,color:#111
@@ -26,12 +30,10 @@ flowchart LR
 ```
 
 ```go
-trips := tripstatus.NewTrips(manager, clock)
-agency, err := trips.Agency(ctx, "X")
-trip, err := trips.Find(ctx, tripstatus.Request{
-	Agency: agency, TripID: "tA", At: now,
+description, err := api.trips().Describe(ctx, tripstatus.Request{
+	AgencyID: "X", TripID: "tA", Parts: tripstatus.Parts{Status: true},
 })
-status, err := trip.Status(ctx)
+// description.Entry, description.Mentions
 ```
 
 ## Everything it exports
@@ -39,33 +41,63 @@ status, err := trip.Status(ctx)
 ```go
 package tripstatus
 
-var (
-	ErrAgencyNotFound   = errors.New("no such agency")
-	ErrTripNotFound     = errors.New("no such trip")
-	ErrNotInService     = errors.New("trip does not run on this day")
-	ErrVehicleNotOnTrip = errors.New("vehicle is not on this trip")
-)
+var ErrNotFound = errors.New("not found")
+
+// Each of these is an ErrNotFound.
+var ErrAgencyNotFound, ErrTripNotFound, ErrNotInService, ErrVehicleNotOnTrip error
 
 type Trips struct{ /* no exported fields */ }
 
 func NewTrips(manager *gtfs.Manager, clock clock.Clock) *Trips
 
-func (ts *Trips) Agency(ctx context.Context, id string) (Agency, error)
-func (ts *Trips) Find(ctx context.Context, r Request) (*Trip, error)
-func (ts *Trips) OnRoute(ctx context.Context, agency Agency, routeID string, at time.Time) ([]*Trip, error)
-func (ts *Trips) InBounds(ctx context.Context, location *gtfs.LocationParams, at time.Time) ([]*Trip, error)
-func (ts *Trips) LocateVehicle(ctx context.Context, agencyID, vehicleID string) (tripAgencyID, tripID string, found bool)
+// For handlers.
+func (ts *Trips) Describe(ctx context.Context, r Request) (*Description, error)
+func (ts *Trips) DescribeVehicle(ctx context.Context, r VehicleRequest) (*Description, error)
+func (ts *Trips) DescribeRoute(ctx context.Context, r RouteRequest) (*ListDescription, error)
+func (ts *Trips) DescribeLocation(ctx context.Context, r LocationRequest) (*ListDescription, error)
 
-type Agency struct{ /* an ID and its time zone. No exported fields */ }
+// For other transit packages.
+func (ts *Trips) Find(ctx context.Context, r Request) (*Trip, *Run, error)
 
-func (a Agency) Location() *time.Location
+type Description struct {
+	Entry    *models.TripDetails
+	Mentions *reference.Mentions
+}
+
+type ListDescription struct {
+	Entries  []models.TripListEntry
+	Mentions *reference.Mentions // everything that any entry mentions
+}
+
+// Parts says which optional parts the client wants.
+type Parts struct {
+	Status, Schedule bool
+	Trip             bool // the trip itself, in the mentions
+}
 
 type Request struct {
-	Agency    Agency // from Trips.Agency
-	TripID    string // no agency prefix
-	At        time.Time
-	Day       servicedate.Date // optional: found from At if not set, or else the trip must run on it
-	VehicleID string           // optional: the vehicle the client asked for
+	AgencyID, TripID  string            // the trip ID has no agency prefix
+	Time, ServiceDate utils.RequestTime // optional
+	VehicleID         string            // optional: must be running the trip
+	Parts             Parts
+}
+
+type VehicleRequest struct {
+	AgencyID, VehicleID string
+	Time, ServiceDate   utils.RequestTime // optional
+	Parts               Parts
+}
+
+type RouteRequest struct {
+	AgencyID, RouteID string
+	Time              utils.RequestTime // optional
+	Parts             Parts
+}
+
+type LocationRequest struct {
+	Location *gtfs.LocationParams
+	Time     utils.RequestTime // optional
+	Parts    Parts
 }
 
 type Trip struct{ /* no exported fields */ }
@@ -73,16 +105,17 @@ type Trip struct{ /* no exported fields */ }
 func (t *Trip) ID() string
 func (t *Trip) PublishedID() string
 func (t *Trip) ServiceStart() time.Time
-func (t *Trip) Schedule(ctx context.Context) (*models.Schedule, error)
-func (t *Trip) Canceled(ctx context.Context) (bool, error)
-func (t *Trip) VehicleID(ctx context.Context) (string, error)
-func (t *Trip) Status(ctx context.Context) (*models.TripStatus, error)
-func (t *Trip) AtStop(ctx context.Context, s Stop) (StopCall, error)
-func (t *Trip) Situations(ctx context.Context) situation.Alerts
+func (t *Trip) Schedule(ctx context.Context) (*models.Schedule, *reference.Mentions, error)
 func (t *Trip) Frequency(ctx context.Context) (*models.Frequency, error)
+func (t *Trip) Alerts() situation.Alerts
 func (t *Trip) ScheduledNow(ctx context.Context) (bool, error)
-func (t *Trip) AddStatusTo(ctx context.Context, refs *reference.Collector) error
-func (t *Trip) AddScheduleTo(ctx context.Context, refs *reference.Collector) error
+
+type Run struct{ /* no exported fields */ }
+
+func (r *Run) StatusFor(ctx context.Context, trip *Trip) (*models.TripStatus, *reference.Mentions, error)
+func (r *Run) AtStop(ctx context.Context, s Stop) (StopCall, error)
+func (r *Run) Canceled(ctx context.Context) (bool, error)
+func (r *Run) VehicleID(ctx context.Context) (string, error)
 
 type Stop struct {
 	StopID             string
@@ -101,91 +134,129 @@ type StopCall struct {
 
 ## Trips
 
-Finds trips for one request, and holds that request's cache. `tripdetails` and
-`arrivals` each create one per request and use it for everything, so that work on a
-block is done once.
+`Trips` is the way into the package. Make one for each request, and don't share it. It
+remembers the work done on each block, so that work happens once.
 
-| Method | Question |
-| --- | --- |
-| `Agency` | Which agency is this, and what is its time zone? The two always travel together, so they can't be mismatched |
-| `Find` | What is happening on this trip? See [Errors](#errors) for when there is no answer |
-| `OnRoute` | Which trips are running for this route now? See [below](#trips-on-a-route) |
-| `InBounds` | Which trips are inside this box now, tracked or not? |
-| `LocateVehicle` | Which trip is this vehicle on? |
-
-**Leave `Day` unset unless the client gave a service date.** `Find` then works
-out which day the trip is running on. After midnight, that can be yesterday. If
-`Day` is set, `Find` checks the calendar, and the trip must run on that day.
-
-**Why `LocateVehicle` returns IDs and not a `Trip`.** A `Trip` needs a time. The
-time in the request can only be read in the agency's time zone, and the agency
-isn't known until the vehicle's trip is. So `tripdetails` locates the vehicle,
-reads the time, and then calls `Find`.
-
-### Trips on a route
-
-`OnRoute` covers two cases where a trip isn't simply one row of the timetable.
-`Trip` handles both, so callers don't have to know about them.
-
-- **The bus is now on another route.** One bus can serve several routes in a day.
-  The route's own trip is listed, so its ID, schedule and alerts are that trip's.
-  Its `Status` describes the trip the bus is on now, and names it in
-  `activeTripId`.
-- **An extra run copies a scheduled trip.** The feed gives it an ID of its own,
-  which isn't in the timetable. `PublishedID` returns the extra run's ID, and `ID`
-  returns the ID of the trip it copies.
-
-### Lists load in batches
-
-`OnRoute` and `InBounds` can return hundreds of trips, so asking each one for its
-schedule must not run a query per trip. The trips from one call stay linked: the
-first time any of them needs stop times, frequencies or shapes, those are loaded
-for all of them. Callers don't have to prepare anything. The query budget tests in
-`restapi` check this.
-
-## Trip
-
-| Method | Answer | Notes |
+| Method | Question | When there is nothing to return |
 | --- | --- | --- |
-| `ID` | Its ID in the timetable, with no agency prefix | For `reference.Collector` and queries |
-| `PublishedID` | Its ID as the API writes it, such as `X_tA` | For response models |
-| `ServiceStart` | When its service day starts | For `serviceDate`. Correct when clocks change |
-| `Schedule` | Its timetable | |
-| `Canceled` | Whether the trip is canceled | Arrivals leave canceled trips out |
-| `VehicleID` | The ID to publish for its vehicle, or `""` | Already has its agency prefix |
-| `Status` | Position, delay, next stop and the rest | Never `nil` without an error. An untracked trip gets a status for which `IsUntracked()` is true |
-| `AtStop` | When it reaches one stop, and how far away it is | Cheaper than `Status` |
-| `Situations` | Alerts for the trip as a whole | Not alerts for one of its stops. This can't fail, because alerts are in memory |
-| `Frequency` | The frequency window that applies | `nil` for an ordinary trip |
-| `ScheduledNow` | Whether the timetable has it running now | Ignores live data |
-| `AddStatusTo` | Adds the stops and trip that its status names to a `reference.Collector` | Call it only if the status is published |
-| `AddScheduleTo` | The same, for its schedule | Call it only if the schedule is published |
+| `Describe` | What does the API say about this trip? | `ErrNotFound` |
+| `DescribeVehicle` | The same, for the trip this vehicle is on | `ErrNotFound` |
+| `DescribeRoute` | The same, for every trip running for a route | An empty list, even if the agency or route is unknown |
+| `DescribeLocation` | The same, for every trip inside a box, tracked or not | An empty list |
+| `Find` | Which trip is this, and which run of a bus serves it? | `ErrNotFound` |
 
-### Guarantees
+**An entry and its mentions are made together.** The mentions cover only the parts that
+are in the entry, so the references built from them can't disagree with it.
 
-- **Order doesn't matter.** Calling `AtStop` before or after `Status` gives the
-  same answers.
-- **Answers agree.** They all use the same vehicle and the same delay.
-- **Dates are correct when clocks change.** `Status` already has its service
-  date adjusted.
-- **What it names is known exactly.** `AddStatusTo` and `AddScheduleTo` use plain
-  IDs that were kept when the answer was built. They don't take published IDs apart.
-- **Results are shared.** Asking again returns the same value, so don't modify it.
+**Times are as the client wrote them,** in a [`utils.RequestTime`](handlers.md#times).
+`Trips` reads them once it knows the agency, and so the time zone.
+
+**Leave `ServiceDate` unset unless the client gave one.** `Trips` then works out which
+day the trip is running on. After midnight, that can be yesterday. If it is set, the
+trip must run on that day.
+
+## Trip and Run
+
+A **block** is the list of trips that one bus does in a row. The trip a client asks
+about may not be the one its bus is on. At 8:40 the bus for the 9:00 trip may still be
+finishing the 8:15, which can even be on another route.
+
+| | `Trip` | `Run` |
+| --- | --- | --- |
+| It is | A trip in the timetable, on one service day | One bus working through its block that day |
+| It knows | Stops, times, frequency and alerts | Position, delay, and which trip the bus is on now |
+| It uses | The static feed, and the list of alerts | Live data, and the timetable of the whole block |
+
+An entry takes its schedule, frequency and alerts from the `Trip`, and its status from
+the `Run`.
+
+### Trip
+
+| Method | Answer |
+| --- | --- |
+| `ID` | Its ID in the timetable, with no agency prefix |
+| `PublishedID` | Its ID as the API writes it, such as `X_tA` |
+| `ServiceStart` | When its service day starts. Correct when clocks change |
+| `Schedule` | Its timetable, and the stops and trips that mentions |
+| `Frequency` | The frequency window that applies, or `nil` for an ordinary trip |
+| `Alerts` | Alerts for the trip as a whole, not for one of its stops. This can't fail, because alerts are in memory |
+| `ScheduledNow` | Whether the timetable has it running now. Ignores live data |
+
+### Run
+
+| Method | Answer |
+| --- | --- |
+| `StatusFor` | The status to publish in the entry for one trip, and the stops and trip that mentions. Never `nil` without an error. If nothing tracks the bus, `IsUntracked()` is true |
+| `AtStop` | When the bus reaches one stop, and how far away it is. Cheaper than `StatusFor` |
+| `Canceled` | Whether the trip is canceled. Arrivals leave canceled trips out |
+| `VehicleID` | The ID to publish for the bus, or `""` |
+
+**`StatusFor` takes the trip because a status isn't only about the bus.** Its alerts,
+its agency prefixes, and usually its place in the block come from the trip that the
+entry is for.
+
+**The bus is looked up only when needed,** unless the client named one. A request that
+doesn't want a status never pays for it.
+
+The last three methods aren't built. Whether they also need the trip will show when
+arrivals moves.
+
+## Lists of trips
+
+`DescribeRoute` and `DescribeLocation` haven't been tried. They are the real test of
+the design:
+
+- **The bus is now on another route.** The route's own trip is listed, so its ID,
+  schedule and alerts are that `Trip`'s. Its status comes from the `Run`, which names
+  the trip the bus is on now in `activeTripId`.
+- **An extra run copies a scheduled trip.** The feed gives it an ID of its own, which
+  isn't in the timetable. It uses the copied `Trip`, with its own `Run`. The entry has
+  to show the extra run's ID, and nothing here carries that yet.
+- **Several listed trips share a bus.** They should share one `Run`, so the work is
+  done once and they can't disagree about where it is.
+- **Hundreds of trips must not mean hundreds of queries.** Only the private `timetable`
+  type reads the static feed, so that is where loading many trips at once belongs. The
+  query budget tests in `restapi` check this.
+
+## How the endpoints differ
+
+These rules live in the `Describe` methods. `Trip` and `Run` have no options for them.
+
+| Endpoint | Rule |
+| --- | --- |
+| `trip-details` | An untracked trip has no status unless `Trip.ScheduledNow` is true |
+| `trips-for-route` | With `includeTrip=false`, the listed trips aren't mentioned, but trips named by a status or schedule are |
+| `trips-for-location` | With `includeTrip=false`, no trips are mentioned, only their routes |
+
+They also differ today in what happens when part of an entry can't be built:
+
+| Endpoint | Status fails | Schedule fails |
+| --- | --- | --- |
+| `trip-details` | 500 | Left out |
+| `trip-for-vehicle` | Left out | 500 |
+| `trips-for-route` | Left out | 500 |
+| `trips-for-location` | Left out | Loaded for all trips at once, not one by one |
+
+There is no obvious reason for that. Keep it when moving the code, and raise it
+separately. One rule for all four would let them share more.
 
 ## Inside
 
-`Trips` finds a trip and connects these private types. Each answers one question, and
-uses only those above it:
+These private types do the work. Each answers one question, and they use each other in
+one direction only:
 
 | Type | Question |
 | --- | --- |
+| `timetable` | What does the static feed say about a trip? Nothing else here queries the database |
 | `serviceDays` | Which service day is a trip on, and does it run then? |
-| `timetable` | What does the static feed say about a trip? |
 | `blocks` | Which trips does one bus run in a row, and where should it be now? |
 | `tripUpdates` | Which live updates belong to which bus, and are they too old? |
 | `deviations` | How early or late is it? |
 | `vehicles` | Which bus is running this trip? |
 | `statusBuilder` | What status should be published? |
+
+They keep the plain ID of each stop and trip they name, so nothing takes a published
+ID apart to find out what to mention.
 
 ## How a delay is found
 
@@ -206,31 +277,31 @@ next.
 
 ## Errors
 
-`Agency` returns the first of these, and `Find` the others, when there is nothing to
-return:
+These say why there is nothing to return. Each counts as `ErrNotFound`, so a caller
+that doesn't care why checks for that one with `errors.Is`:
 
 | Error | Meaning |
 | --- | --- |
 | `ErrAgencyNotFound` | There is no such agency |
 | `ErrTripNotFound` | The agency has no such trip |
-| `ErrNotInService` | `Day` is set, and the trip doesn't run on it |
+| `ErrNotInService` | `ServiceDate` is set, and the trip doesn't run on it |
 | `ErrVehicleNotOnTrip` | `VehicleID` is set, and that vehicle isn't running the trip |
 
-`tripdetails` and `arrivals` turn all four into their own `ErrNotFound`. Other
-errors mean a lookup failed. Because work happens on demand, those can come from
-`Status` and not only from `Find`.
-
-**A failed lookup is never reported as an answer**, such as "not canceled".
+Any other error means a lookup failed. **A failed lookup is never reported as an
+answer**, such as "there is no bus". The prototype still
+[breaks this rule](design-review.md#open) in places.
 
 ## Testing
 
-Use `gtfstest.NewRabaManager`, or `gtfstest.NewManagerFromFiles` for a small
-feed, with the manager's `Mock…` methods for live data. No HTTP is needed.
-Static and live data must come from the same agency, or nothing matches.
+Use `gtfstest.NewRabaManager`, or `gtfstest.NewManagerFromFiles` for a small feed, with
+the manager's `Mock…` methods for live data. No HTTP is needed. Static and live data
+must come from the same agency, or nothing matches.
+
+The most useful check is that every ID in an entry has a record in the references built
+from its mentions.
 
 ## What doesn't belong here
 
-Lists of arrivals at a stop (use [`arrivals`](arrivals.md)), choosing what an
-endpoint leaves out (use [`tripdetails`](trip-details.md)), and measuring along a
-shape (use [`shapematch`](shape-matching.md)). **Add a method to `Trip`
-only if two callers need it**, or if it needs something only `Trip` knows.
+Lists of arrivals at a stop (use [`arrivals`](arrivals.md)), loading references (use
+[`reference`](references.md)), status codes (use [the handler](handlers.md)), and
+measuring along a shape (use [`shapematch`](shape-matching.md)).

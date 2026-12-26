@@ -18,8 +18,8 @@ flowchart LR
     M["gtfs.Manager"]:::hidden -->|"alerts"| S["Alerts"]:::public
     H["tripstatus<br/>or arrivals"]:::caller -->|"ForTrip, New"| S
     S -->|"IDs"| E["entry.situationIds"]:::hidden
-    S --> RS["reference.Collector"]:::caller
-    RS --> R["references.situations"]:::hidden
+    S --> RS["reference.Mentions"]:::caller
+    RS -->|"Builder"| R["references.situations"]:::hidden
 
     classDef caller fill:#dbeafe,stroke:#1d4ed8,color:#111
     classDef public fill:#d1fae5,stroke:#047857,color:#111
@@ -30,7 +30,7 @@ flowchart LR
 alerts := situation.ForTrip(manager, tripID, routeID, agencyID)
 
 entry.SituationIDs = alerts.IDs()
-refs.AddSituations(alerts...) // refs is the response's reference.Collector
+mentions.AddSituations(alerts...) // a reference.Mentions
 ```
 
 ## Everything it exports
@@ -56,7 +56,7 @@ func (a Alerts) IDs() []string
 func BuildReferences(ctx context.Context, manager *gtfs.Manager, refs []Ref) []models.Situation
 ```
 
-Only [`reference.Collector`](references.md) calls `BuildReferences`.
+Only [`reference.Builder`](references.md#builder) calls `BuildReferences`.
 
 ## Alerts
 
@@ -65,18 +65,17 @@ A plain list, with no repeats when it comes from one of these functions:
 | Function | Returns |
 | --- | --- |
 | `New` | The alerts from any `gtfs.Manager` lookup, such as `GetAlertsForStop` |
-| `ForTrip` | The alerts for a trip as a whole: its own, its route's and its agency's. That rule lives here, and [`Trip.Situations`](trip-status.md#trip) uses it |
+| `ForTrip` | The alerts for a trip as a whole: its own, its route's and its agency's. That rule lives here, and [`Trip.Alerts`](trip-status.md#trip) uses it |
 | `Find` | One alert, by its published ID |
 | `Join` | Several lists as one new list |
 
-**When a response has many entries**, each has its own list. Give them all to the
-response's one `reference.Collector`, which publishes each alert once:
+**When a response has many entries**, each has its own list, and its own mentions. They
+are merged, and `reference.Builder` publishes each alert once:
 
 ```go
 for _, trip := range running {
-	alerts := trip.Situations(ctx)
-	entry.SituationIDs = alerts.IDs()
-	refs.AddSituations(alerts...)
+	entry.SituationIDs = trip.Alerts().IDs()
+	mentions.AddSituations(trip.Alerts()...)
 }
 ```
 

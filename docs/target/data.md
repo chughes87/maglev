@@ -46,15 +46,15 @@ once. Common methods:
 **Never modify anything it returns.** Requests share the same snapshot.
 
 `GetVehicleForTrip` returns what the feed says. To decide whether that vehicle
-is really running the trip, use a [`tripstatus.Trip`](trip-status.md).
+is really running the trip, use a [`tripstatus.Run`](trip-status.md#run).
 
 ## Queries
 
 sqlc generates `gtfsdb.Queries` from `gtfsdb/query.sql`. To add a query, edit
 that file and run `make models`. Don't edit the generated files.
 
-`gtfsdb.WithReadMemo(ctx)` lets one request reuse single-row lookups. `tripdetails`
-and `arrivals` turn it on, and code reads through it with `Queries.Memo(ctx)`.
+`gtfsdb.WithReadMemo(ctx)` lets one request reuse lookups. `Trips.Describe` and
+`arrivals` turn it on, and code reads through it with `Queries.Memo(ctx)`.
 
 ## Three things to know
 

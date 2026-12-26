@@ -27,35 +27,50 @@ This is all of `trips-for-route`:
 
 ```go
 func (api *RestAPI) tripsForRouteHandler(w http.ResponseWriter, r *http.Request) {
-	query, ok := api.parseTripsForRoute(w, r)
+	request, includeReferences, ok := api.parseTripsForRoute(w, r)
 	if !ok {
 		return
 	}
-	trips, references, err := api.TripDetails.ForRoute(r.Context(), query)
+	list, err := api.trips().DescribeRoute(r.Context(), request)
 	if err != nil {
 		api.lookupErrorResponse(w, r, err)
 		return
 	}
-	api.sendResponse(w, r, models.NewListResponse(trips, *references, false, api.Clock))
+	api.sendList(w, r, list.Entries, list.Mentions, includeReferences)
 }
 ```
 
 `parseTripsForRoute` has already written the 400 response when it returns
-`false`. To see what happens inside `ForRoute`, read
-[Trip details](trip-details.md#a-complete-example).
+`false`. `api.trips()` makes a new [`Trips`](trip-status.md#trips) for this request, so
+the handler doesn't need to know what one is made from.
+
+The prototype has this shape for `trip-details`, with `sendEntry`.
+
+## Sending the answer
+
+`sendEntry` and `sendList` build the references and send the response. They aren't
+specific to trips: any endpoint that has an entry and its
+[`reference.Mentions`](references.md#mentions) can use them.
+
+**Why the logic packages don't build references.** They belong to the whole response. A
+list of trips has one `references` section, and its trips share stops and routes. So
+each entry only says what it mentions, and the details are loaded once, at the end.
+
+If the client doesn't want references, the section is empty and nothing is loaded. If
+a lookup fails, the response is a 500.
 
 ## Who to ask
 
 | Endpoints | Ask |
 | --- | --- |
-| `trip-details`, `trip-for-vehicle`, `trips-for-route`, `trips-for-location` | `api.TripDetails`, a [`tripdetails.Assembler`](trip-details.md) |
+| `trip-details`, `trip-for-vehicle`, `trips-for-route`, `trips-for-location` | `api.trips()`, a new [`tripstatus.Trips`](trip-status.md) |
 | `arrivals-and-departures-for-stop`, `arrivals-and-departures-for-location`, `arrival-and-departure-for-stop` | `api.Arrivals`, an [`arrivals.Assembler`](arrivals.md) |
-| Endpoints that publish records as they are, such as `stop`, `route` and `stops-for-route` | `gtfsdb` for the records, and a [`reference.Collector`](references.md) |
+| Endpoints that publish records as they are, such as `stop`, `route` and `stops-for-route` | `gtfsdb` for the records. Fill in a [`reference.Mentions`](references.md#mentions) |
 
-`RestAPI` creates both `Assembler`s once, when the server starts.
+`RestAPI` creates the `arrivals.Assembler` once, when the server starts.
 
 **Simple endpoints don't need a package.** With one lookup and one
-`reference.Collector`, there is nothing to coordinate, and another layer would only
+`reference.Mentions`, there is nothing to coordinate, and another layer would only
 pass the call along. If such a handler starts to combine several objects, move
 that work out.
 
@@ -76,11 +91,11 @@ treats it as 1970.
 
 ## Choosing the status code
 
-`lookupErrorResponse` does this for every handler that asks an `Assembler`:
+`lookupErrorResponse` does this for every handler that asks one of these packages:
 
 | Error | Response |
 | --- | --- |
-| `tripdetails.ErrNotFound`, `arrivals.ErrNotFound` | 404 |
+| `tripstatus.ErrNotFound`, `arrivals.ErrNotFound` | 404 |
 | The client went away | The existing canceled response |
 | Anything else | 500 |
 
@@ -105,5 +120,5 @@ Some choices are only about the response, and stay here. An example is
 
 ## What doesn't belong here
 
-Creating a `tripstatus.Trips`, filling in an entry, combining alerts, or anything
-that needs a time zone.
+Filling in a trip or an arrival, combining alerts, loading references, or anything that
+needs a time zone.

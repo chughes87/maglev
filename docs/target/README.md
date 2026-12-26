@@ -19,27 +19,24 @@ flowchart TB
     end
 
     subgraph answers["Whole answers"]
-        tripdetails["2. tripdetails"]:::answer
+        tripstatus["2. tripstatus"]:::answer
         arrivals["3. arrivals"]:::answer
     end
 
     subgraph parts["Parts of an answer"]
-        tripstatus["4. tripstatus"]:::logic
-        situation["5. situation"]:::logic
-        reference["6. reference"]:::logic
-        shapematch["7. shapematch"]:::logic
+        situation["4. situation"]:::logic
+        reference["5. reference"]:::logic
+        shapematch["6. shapematch"]:::logic
     end
 
     subgraph data["Data"]
-        gtfs["8. gtfs.Manager"]:::data
-        gtfsdb["8. gtfsdb"]:::data
+        gtfs["7. gtfs.Manager"]:::data
+        gtfsdb["7. gtfsdb"]:::data
     end
 
     client --> restapi
-    restapi --> tripdetails & arrivals
-    restapi -->|"simple endpoints"| reference
-    tripdetails & arrivals --> tripstatus & reference
-    arrivals --> situation
+    restapi --> tripstatus & arrivals & reference
+    arrivals --> tripstatus & situation & reference
     tripstatus --> situation & reference & shapematch
     reference --> situation
     situation & reference --> data
@@ -50,8 +47,8 @@ flowchart TB
     classDef data fill:#f3f4f6,stroke:#6b7280,color:#111
 ```
 
-To keep this readable, some arrows to the data are left out. `tripdetails`,
-`arrivals`, `tripstatus` and the simple handlers also read it.
+To keep this readable, some arrows to the data are left out. `tripstatus`, `arrivals`
+and the simple handlers also read it.
 
 ## The objects
 
@@ -61,102 +58,98 @@ How the objects relate. Each one's page is linked in the table below.
 flowchart TB
     API["RestAPI<br/>(handlers)"]:::handler
 
-    subgraph server["One for the whole server"]
-        Details["tripdetails.Assembler"]:::answer
+    subgraph server["Can be shared by every request"]
         Arrivals["arrivals.Assembler"]:::answer
+        Builder["reference.Builder"]:::logic
     end
 
     subgraph request["Created for each request"]
-        Trips["tripstatus.Trips"]:::logic
+        Trips["tripstatus.Trips"]:::answer
         Trip["tripstatus.Trip"]:::logic
-        Refs["reference.Collector"]:::logic
+        Run["tripstatus.Run"]:::logic
+        Mentions["reference.Mentions"]:::logic
         Alerts["situation.Alerts"]:::logic
         Shape["shapematch.Shape"]:::logic
     end
 
-    API -->|"asks"| Details & Arrivals
-    Details & Arrivals -->|"create"| Trips & Refs
-    Trips -->|"returns"| Trip
-    Trip -->|"adds to"| Refs
+    API -->|"asks"| Trips & Arrivals
+    API -->|"then asks"| Builder
+    Arrivals -->|"creates"| Trips
+    Trips & Arrivals -->|"return"| Mentions
+    Trips -->|"finds"| Trip & Run
     Trip -->|"returns"| Alerts
-    Trip -->|"measures with"| Shape
-    Refs -->|"publishes"| Alerts
+    Trip & Run -->|"measure with"| Shape
+    Builder -->|"loads"| Mentions
 
     classDef handler fill:#dbeafe,stroke:#1d4ed8,color:#111
     classDef answer fill:#fef3c7,stroke:#b45309,color:#111
     classDef logic fill:#d1fae5,stroke:#047857,color:#111
 ```
 
-Handlers for simple endpoints create a `reference.Collector` themselves. Everything
-here except `Shape` and `Alerts` reads from the one `gtfs.Manager`, which holds the
-`gtfsdb.Queries`.
+Handlers for simple endpoints fill in a `reference.Mentions` themselves. Everything
+here except `Mentions`, `Shape` and `Alerts` reads from the one `gtfs.Manager`, which
+holds the `gtfsdb.Queries`.
 
 ## The parts
 
 | | Package | Objects | What it does |
 | --- | --- | --- | --- |
 | 1 | [`restapi`](handlers.md) | `RestAPI` and its handlers | Reads the request, asks one question, chooses the status code, writes JSON |
-| 2 | [`tripdetails`](trip-details.md) | [`Assembler`](trip-details.md#assembler) | Returns finished trip entries and their references |
-| 3 | [`arrivals`](arrivals.md) | [`Assembler`](arrivals.md#assembler) | Returns finished arrivals and their references |
-| 4 | [`tripstatus`](trip-status.md) | [`Trips`](trip-status.md#trips), [`Trip`](trip-status.md#trip) | Works out a vehicle's position, delay and next stop |
-| 5 | [`situation`](situations.md) | [`Alerts`](situations.md#alerts) | Decides which ID each alert is published under |
-| 6 | [`reference`](references.md) | [`Collector`](references.md#collector) | Looks up every stop, route, trip and agency a response names, and publishes its alerts |
-| 7 | [`shapematch`](shape-matching.md) | [`Shape`](shape-matching.md#shape) | Says what is where along a trip's line |
-| 8 | [`gtfs` and `gtfsdb`](data.md) | `Manager`, `Queries` | Hold the live and scheduled data |
+| 2 | [`tripstatus`](trip-status.md) | [`Trips`](trip-status.md#trips), [`Trip` and `Run`](trip-status.md#trip-and-run) | Returns finished trip entries and what they mention. Works out where a bus is and how late |
+| 3 | [`arrivals`](arrivals.md) | [`Assembler`](arrivals.md#assembler) | Returns finished arrivals and what they mention |
+| 4 | [`situation`](situations.md) | [`Alerts`](situations.md#alerts) | Decides which ID each alert is published under |
+| 5 | [`reference`](references.md) | [`Mentions`](references.md#mentions), [`Builder`](references.md#builder) | Records what a response mentions, then loads the details |
+| 6 | [`shapematch`](shape-matching.md) | [`Shape`](shape-matching.md#shape) | Says what is where along a trip's line |
+| 7 | [`gtfs` and `gtfsdb`](data.md) | `Manager`, `Queries` | Hold the live and scheduled data |
 
 ## Rules that hold everywhere
 
 1. **Dependencies run one way.** Logic packages never import `restapi` or
    `net/http`. A test enforces this.
-2. **Handlers ask one question.** They don't create or connect the objects behind
-   the answer.
+2. **Handlers ask one question.** They pass the answer to a shared helper, which builds
+   the references and sends it. They don't look inside what the entry mentions.
 3. **Packages export answers, not steps.** If callers must always do B after A,
    one function does both.
 4. **Logic returns errors, and handlers choose the status code.**
 5. **IDs passed between packages have no agency prefix.** `tA`, not `X_tA`.
    Prefixes are added when a response model is built, and never taken off again. An
    agency ID can contain an underscore, so `{agency}_{id}` can't be split reliably.
-6. **Only three objects are shared between requests:** `gtfs.Manager` and the two
-   `Assembler`s. A `Trips`, `Trip` or `Collector` belongs to one request, and isn't safe to
-   share between goroutines.
+6. **An entry and its mentions are made together,** and travel together. References
+   belong to the whole response, so they are built once, at the end.
+7. **Only `gtfs.Manager`, `reference.Builder` and `arrivals.Assembler` can be shared
+   between requests.** A `Trips`, `Trip`, `Run` or `Mentions` belongs to one request,
+   and isn't safe to share between goroutines.
 
 ## One request, start to finish
 
-`GET /api/where/arrivals-and-departures-for-stop/1_75403.json`
+`GET /api/where/trip-details/1_12345.json`
 
 ```mermaid
 sequenceDiagram
     participant H as Handler
-    participant F as arrivals.Assembler
-    participant T as tripstatus.Trip
-    participant S as situation.Alerts
-    participant R as reference.Collector
+    participant S as tripstatus.Trips
+    participant E as sendEntry
+    participant R as reference.Builder
 
     H->>H: Check the ID and parameters
-    H->>F: ForStop(query)
-    F->>F: Load stop times in the window
-    loop Each arrival
-        F->>T: AtStop, Status
-        T-->>F: Predicted times, position
-        F->>T: AddStatusTo
-        T->>R: Stops and trip it names
-        F->>S: Alerts for the arrival
-    end
-    F->>S: Alerts for the stop and its routes
-    F->>R: AddSituations
-    F->>R: Build
-    R-->>F: References
-    F-->>H: Arrivals and references
-    H->>H: Send JSON
+    H->>S: Describe(request)
+    S-->>H: Description: entry and mentions
+    H->>E: entry and mentions
+    E->>R: Build(mentions)
+    R-->>E: references
+    E-->>H: response sent
 ```
+
+The other endpoints work the same way. Arrivals handlers ask `arrivals.Assembler`, and
+lists go through `sendList`.
 
 ## Which page do I need?
 
 | I want to | Read |
 | --- | --- |
 | Add or change an endpoint | [Handlers](handlers.md) |
-| Change what a trip endpoint returns | [Trip details](trip-details.md) |
-| Fix a wrong position, delay or next stop | [Trip status](trip-status.md) |
+| Change what a trip endpoint returns | [Trips](trip-status.md#how-the-endpoints-differ) |
+| Fix a wrong position, delay or next stop | [Trips](trip-status.md) |
 | Fix a wrong or missing arrival | [Arrivals](arrivals.md) |
 | Fix something missing from `references` | [References](references.md) |
 | Fix a missing or misnamed alert | [Situations](situations.md) |
@@ -170,10 +163,10 @@ done.*
 
 | Part | Today |
 | --- | --- |
-| `reference` | A package on the fork, in the older 21-name form. `Collector` is prototyped |
+| `reference` | A package on the fork, in the older 21-name form. `Mentions` and `Builder.Build` are prototyped, and seven endpoints use them |
 | `situation` | A package on the fork, in the older 11-name form. `Alerts` is prototyped |
-| `tripdetails` | Prototyped for `trip-details` only: `ForTrip` works |
-| `tripstatus` | Prototyped as far as `ForTrip` needs. `OnRoute`, `InBounds`, `LocateVehicle`, `AtStop`, `Canceled` and `VehicleID` aren't built |
+| `tripstatus` | Prototyped for `trip-details`: `Describe`, `Find`, `Trip`, and `Run.StatusFor`. The other `Describe` methods, `AtStop`, `Canceled` and `VehicleID` aren't built |
+| `sendEntry` | Prototyped. Only `trip-details` uses it. `sendList` isn't built |
 | `arrivals` | Still inside `restapi`. A sketch |
 | `utils.RequestTime` | Prototyped. Other handlers still pass the text around, or parse it twice |
 | `models.TripListEntry` | New. Replaces two identical types, `TripsForRouteListEntry` and `TripsForLocationListEntry` |
@@ -193,12 +186,10 @@ documentation can't. These choices fill them, and are open to change:
 | Choice | Why |
 | --- | --- |
 | `Trip.Frequency` | `trip-details` and `trip-for-vehicle` publish a frequency even when the client doesn't ask for status |
-| `Trip.ScheduledNow` | `trip-details` drops the status of an untracked trip that isn't scheduled to be running. `trip-for-vehicle` doesn't, so `tripdetails` decides and `Trip` only supplies the fact |
-| `ErrNotFound` in `tripdetails` and `arrivals` | A trip or arrival can be missing for several reasons, all of which give a 404 |
+| `Trip.ScheduledNow` | `trip-details` drops the status of an untracked trip that isn't scheduled to be running. `trip-for-vehicle` doesn't, so each `Describe` method decides and `Trip` only supplies the fact |
+| `ErrNotFound` in `tripstatus` and `arrivals` | A trip or arrival can be missing for several reasons, all of which give a 404 |
 | One schedule type | `models.TripsSchedule` and `models.Schedule` produce the same JSON, so `Trip.Schedule` returns `models.Schedule` for every endpoint |
 | Fail the request if a reference lookup fails | Clients can't tell an incomplete response from a complete one. **Some endpoints change behavior**, so maintainers need to agree |
-
-That makes 26 names in `tripstatus`, 12 in `arrivals` and 12 in `tripdetails`.
 
 An [object-oriented review](design-review.md) then moved the work of combining
 objects out of the handlers. That page lists what changed and why.
@@ -210,6 +201,10 @@ objects out of the handlers. That page lists what changed and why.
 - **Schedules.** Three functions build them today: `BuildTripSchedule`,
   `buildScheduleForTrip` and `buildScheduleFromMemory`. Compare how they behave
   before merging them.
-- **[Loading lists in batches](trip-status.md#lists-load-in-batches)** behind a
-  `Trip` is the hardest part to build, and hasn't been tried. Try it next, with
-  `trips-for-route`.
+- **[Lists of trips](trip-status.md#lists-of-trips)** are the hardest part to build,
+  and haven't been tried. Try them next, with `trips-for-route`.
+- **`arrivals`** hasn't been prototyped or reviewed since `tripdetails` was removed. Its
+  `Assembler` may not be needed either.
+- **Arrivals narrow each stop's `routeIds` after the references are built.** Now that a
+  shared helper builds them, there is no place for that. It could become something
+  that `Mentions` records.

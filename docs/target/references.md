@@ -50,14 +50,15 @@ route and agency are added for it.
 
 ## The idea
 
-Add the IDs your response names. `Build` finds the records, and everything those
-records name in turn.
+Say what your response mentions, in a `Mentions`. A `Builder` then finds the records,
+and everything those records name in turn.
 
 ```mermaid
 flowchart LR
-    H["tripdetails, arrivals,<br/>or a simple handler"]:::caller -->|"AddTrip, AddStop,<br/>AddRoute, AddAgency,<br/>AddSituations"| S["Collector"]:::public
-    S -->|"Build"| T["Trips"]:::hidden & ST["Stops"]:::hidden
-    S -->|"Build"| AL["Situations"]:::hidden
+    H["tripstatus, arrivals,<br/>or a simple handler"]:::caller -->|"AddTrip, AddStop,<br/>AddRoute, AddAgency,<br/>AddSituations"| S["Mentions"]:::public
+    S -->|"Build"| B["Builder"]:::public
+    B --> T["Trips"]:::hidden & ST["Stops"]:::hidden
+    B --> AL["Situations"]:::hidden
     ST -->|"parent station"| ST
     T -->|"its route"| R["Routes"]:::hidden
     ST -->|"routes serving it"| R
@@ -69,43 +70,57 @@ flowchart LR
 ```
 
 ```go
-refs := reference.NewCollector(api.GtfsManager, api.DirectionCalculator)
-refs.AddTrip("tA")
-refs.AddStop("X", "s1", "s2")
-references, err := refs.Build(ctx)
+var mentions reference.Mentions
+mentions.AddTrip("tA")
+mentions.AddStop("X", "s1", "s2")
+references, err := api.references().Build(ctx, &mentions)
 ```
 
 Here the caller never mentions a route or agency, and `references` still
 contains the trip's route, the routes serving both stops, and all their agencies.
+
+**Why there are two types.** A package such as `tripstatus` can say what an entry
+mentions without a database, and without knowing how references are loaded. Most
+handlers don't call `Build` either: [`sendEntry` and
+`sendList`](handlers.md#sending-the-answer) do.
 
 ## Everything it exports
 
 ```go
 package reference
 
-type Collector struct{ /* no exported fields */ }
+type Mentions struct{ /* no exported fields. The zero value is ready to use */ }
 
-func NewCollector(manager *gtfs.Manager, directions *gtfs.AdvancedDirectionCalculator) *Collector
+func (m *Mentions) AddAgency(ids ...string)
+func (m *Mentions) AddRoute(ids ...string)
+func (m *Mentions) AddTrip(ids ...string)
+func (m *Mentions) AddStop(agencyID string, ids ...string)
+func (m *Mentions) AddSituations(refs ...situation.Ref)
+func (m *Mentions) Merge(other *Mentions)
 
-func (c *Collector) AddAgency(ids ...string)
-func (c *Collector) AddRoute(ids ...string)
-func (c *Collector) AddTrip(ids ...string)
-func (c *Collector) AddStop(agencyID string, ids ...string)
-func (c *Collector) AddSituations(refs ...situation.Ref)
+type Builder struct{ /* no exported fields */ }
 
-func (c *Collector) Build(ctx context.Context) (*models.ReferencesModel, error)
+func NewBuilder(manager *gtfs.Manager, directions *gtfs.AdvancedDirectionCalculator) *Builder
+
+func (b *Builder) Build(ctx context.Context, mentions *Mentions) (*models.ReferencesModel, error)
 ```
 
-## Collector
+## Mentions
 
-Create one per response, and call `Build` once, at the end.
+Records what one response, or one entry of it, mentions. It never touches the database.
 
 | Method | Notes |
 | --- | --- |
-| `AddAgency`, `AddRoute`, `AddTrip` | A route's agency, and so a trip's, is looked up |
+| `AddAgency`, `AddRoute`, `AddTrip` | Take IDs with no agency prefix. A route's agency, and so a trip's, is looked up later |
 | `AddStop` | Takes the agency whose prefix the response uses, because the same stop can be published under more than one |
 | `AddSituations` | Takes alerts from [`situation.Alerts`](situations.md#alerts) |
-| `Build` | Loads in batches, however many IDs were added |
+| `Merge` | Adds everything in another `Mentions`. A list uses it to gather what its entries mention |
+
+## Builder
+
+`Build` loads the details in batches, however many IDs were added. It doesn't change the
+`Mentions` it is given. A `Builder` remembers nothing between calls, so requests can
+share one.
 
 ### Guarantees
 
@@ -126,23 +141,22 @@ one.
 
 ## Situations
 
-`Build` fills in `references.situations` too. Add each entry's alerts where the
+`Build` fills in `references.situations` too. Mention each entry's alerts where the
 entry is built:
 
 ```go
 entry.SituationIDs = alerts.IDs()
-refs.AddSituations(alerts...)
+mentions.AddSituations(alerts...)
 ```
 
 The [`situation`](situations.md) package decides each alert's ID and builds its
-record. `Collector` only gathers them, so that no caller can forget to publish them.
+record. `Build` publishes them, so no caller can forget to.
 
 ## Changing what an endpoint includes
 
 - **Something is missing.** Add its ID where the entry is built. If a *link* is missing,
   such as from a stop to its routes, fix `Build`, which fixes every endpoint.
-- **Something is extra.** Don't add it, or filter the built result there.
-  Don't add an option to `Collector`.
+- **Something is extra.** Don't mention it. Don't add an option to `Build`.
 
 ## Testing
 

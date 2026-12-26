@@ -16,7 +16,8 @@ borrows questions Sandi Metz asks in her books, but she had no part in it:
 ## The result
 
 **Handlers knew too much.** Each trip or arrivals handler created up to four
-objects and had to connect them correctly. Now it asks one object one question.
+objects and had to connect them correctly. Now it asks one object one question, and
+passes the answer to a shared helper that sends it.
 
 ```mermaid
 flowchart LR
@@ -33,9 +34,11 @@ flowchart LR
 flowchart LR
     subgraph after["After"]
         direction LR
-        H2["Trip handlers"]:::handler --> T["tripdetails"]:::new
+        H2["Trip handlers"]:::handler --> T["tripstatus"]:::new
         H3["Arrivals handlers"]:::handler --> B2["arrivals"]:::new
-        T & B2 --> A2["tripstatus"]:::new & C2["reference"]:::new & D2["situation"]:::new
+        H2 & H3 --> S["sendEntry,<br/>sendList"]:::new
+        B2 --> T
+        S --> C2["reference"]:::new
     end
 
     classDef handler fill:#dbeafe,stroke:#1d4ed8,color:#111
@@ -51,10 +54,13 @@ everything would end up in it.
 
 ## What changed
 
+This was the first round. Some of these names have changed since: see [What a closer
+look changed](#what-a-closer-look-changed).
+
 | Problem | Change |
 | --- | --- |
-| Handlers created and connected `Trips`, a `Finder`, the references and the alerts | New package [`tripdetails`](trip-details.md). [`arrivals`](arrivals.md) returns finished `references` |
-| Nothing could answer "what is running on this route?", so `trips-for-route` didn't fit the design | [`Trips.OnRoute`](trip-status.md#trips) |
+| Handlers created and connected `Trips`, a `Finder`, the references and the alerts | A new package, `tripdetails`, which was [later removed](#what-a-closer-look-changed) |
+| Nothing could answer "what is running on this route?", so `trips-for-route` didn't fit the design | `Trips.OnRoute`, which is now part of [`Trips.DescribeRoute`](trip-status.md#trips) |
 | Callers split published IDs such as `X_s1` to get back `s1`, which `Trip` already knew | `Trip.AddStatusTo` and `Trip.AddScheduleTo` |
 | `Canceled`, `AtStop` and `Situations` did lookups but couldn't report a failure, so a canceled bus could be listed as coming | They return an error, except `Situations`, which [turned out](#what-the-prototype-changed) not to need one |
 | The handler passed a `Calculator`, a `Trip` and a `Request` together, because `Trip` couldn't give its own ID, service day or timetable | `Trip` has `ID`, `PublishedID`, `ServiceStart` and `Schedule` |
@@ -69,8 +75,8 @@ to ask.
 
 ## What the prototype changed
 
-Building `trip-details` showed where the design was wrong. These pages now match
-what was built:
+Building `trip-details` showed where the design was wrong. Some of the names here were
+[changed again later](#what-a-closer-look-changed):
 
 | The design said | The prototype showed |
 | --- | --- |
@@ -97,13 +103,32 @@ A review of the prototype then led to three more changes:
 | Problem | Change |
 | --- | --- |
 | `Finder` did much more than find. It decided what to leave out, built the entry and collected its references | It is now `Assembler`, in both `tripdetails` and `arrivals`. `tripstatus` does the finding |
-| An agency's ID and time zone were passed separately, so one agency could be paired with another's zone | [`Trips.Agency`](trip-status.md#trips) returns both as one `Agency` |
+| An agency's ID and time zone were passed separately, so one agency could be paired with another's zone | One value holds both |
 | `Trips` had 84 methods, so nothing inside `tripstatus` had a boundary | [Private types](trip-status.md#inside) that each answer one question |
+
+## What a closer look changed
+
+A diagram of one request showed `Assembler` asking `Trip` for each part and carrying
+every result to `Collector`. Fixing that changed most of the design. It is built, for
+`trip-details`:
+
+| Problem | Change |
+| --- | --- |
+| `Assembler` asked for a trip, then for each part of it, then handed over what each part named | [`Trips.Describe`](trip-status.md#trips) returns the finished entry and what it mentions |
+| `Collector` both recorded what a response mentions and loaded the details | [`Mentions`](references.md#mentions) records, and [`Builder`](references.md#builder) loads |
+| References belong to the whole response, but each package built its own | [`sendEntry` and `sendList`](handlers.md#sending-the-answer) build them, once |
+| That left `Assembler` with nothing to do | The `tripdetails` package is gone |
+| `Trip` was both a trip in the timetable and the bus serving it, which can be on another trip | [`Trip` and `Run`](trip-status.md#trip-and-run) |
+| Six types in `tripstatus` queried the database, so loading many trips at once had no home | Only `timetable` does |
+| `Trips` returned four errors, and each caller had to know all of them | Each one is an `ErrNotFound` |
 
 ## Open
 
 | Problem | Suggestion |
 | --- | --- |
+| The vehicle and block lookups don't return errors, so a failed lookup can look like "not found". The original code has the same bug | Return the errors, so the response is a 500 |
+| Some service days are midnight timestamps, which are wrong on days when clocks skip midnight. The original code has the same bug | Use `servicedate.Date` throughout |
+| `tripstatus` now returns whole entries, so its name says too little | Consider `trips`, once `trips-for-route` has moved |
 | Handlers split the ID in the URL at its first underscore, so an agency ID that contains one always gets a 404 | Match the start of the ID against known agencies. This affects every endpoint, so raise it separately |
 
 ## Considered and left alone
@@ -112,5 +137,5 @@ A review of the prototype then led to three more changes:
 | --- | --- |
 | Logic packages return `models` types | A second set of types would be duplication, with no need for it yet |
 | Packages depend on the whole `gtfs.Manager` | Tests load real feeds, so nothing needs a substitute. Add a small interface when something does |
-| Simple endpoints use `gtfsdb` and `reference.Collector` directly | With one lookup, another layer would only pass the call along |
+| Simple endpoints use `gtfsdb` and `reference` directly | With one lookup, another layer would only pass the call along |
 | IDs are strings | A typed ID isn't a priority now |
