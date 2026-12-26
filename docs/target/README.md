@@ -69,14 +69,13 @@ flowchart TB
     subgraph request["Created for each request"]
         Trips["tripstatus.Trips"]:::logic
         Trip["tripstatus.Trip"]:::logic
-        Refs["reference.Set"]:::logic
-        Alerts["situation.Set"]:::logic
+        Refs["reference.Collector"]:::logic
+        Alerts["situation.Alerts"]:::logic
         Shape["shapematch.Shape"]:::logic
     end
 
     API -->|"asks"| Details & Finder
     Details & Finder -->|"create"| Trips & Refs
-    Finder -->|"creates"| Alerts
     Trips -->|"returns"| Trip
     Trip -->|"adds to"| Refs
     Trip -->|"returns"| Alerts
@@ -88,8 +87,8 @@ flowchart TB
     classDef logic fill:#d1fae5,stroke:#047857,color:#111
 ```
 
-Handlers for simple endpoints create a `reference.Set` themselves. Everything
-here except `Shape` reads from the one `gtfs.Manager`, which holds the
+Handlers for simple endpoints create a `reference.Collector` themselves. Everything
+here except `Shape` and `Alerts` reads from the one `gtfs.Manager`, which holds the
 `gtfsdb.Queries`.
 
 ## The parts
@@ -100,8 +99,8 @@ here except `Shape` reads from the one `gtfs.Manager`, which holds the
 | 2 | [`tripdetails`](trip-details.md) | [`Finder`](trip-details.md#finder) | Returns finished trip entries and their references |
 | 3 | [`arrivals`](arrivals.md) | [`Finder`](arrivals.md#finder) | Returns finished arrivals and their references |
 | 4 | [`tripstatus`](trip-status.md) | [`Trips`](trip-status.md#trips), [`Trip`](trip-status.md#trip) | Works out a vehicle's position, delay and next stop |
-| 5 | [`situation`](situations.md) | [`Set`](situations.md#set) | Decides which ID each alert is published under, and collects alerts |
-| 6 | [`reference`](references.md) | [`Set`](references.md#set) | Looks up every stop, route, trip and agency a response names, and publishes its alerts |
+| 5 | [`situation`](situations.md) | [`Alerts`](situations.md#alerts) | Decides which ID each alert is published under |
+| 6 | [`reference`](references.md) | [`Collector`](references.md#collector) | Looks up every stop, route, trip and agency a response names, and publishes its alerts |
 | 7 | [`shapematch`](shape-matching.md) | [`Shape`](shape-matching.md#shape) | Says what is where along a trip's line |
 | 8 | [`gtfs` and `gtfsdb`](data.md) | `Manager`, `Queries` | Hold the live and scheduled data |
 
@@ -118,7 +117,7 @@ here except `Shape` reads from the one `gtfs.Manager`, which holds the
    Prefixes are added when a response model is built, and never taken off again. An
    agency ID can contain an underscore, so `{agency}_{id}` can't be split reliably.
 6. **Only three objects are shared between requests:** `gtfs.Manager` and the two
-   `Finder`s. A `Trips`, `Trip` or `Set` belongs to one request, and isn't safe to
+   `Finder`s. A `Trips`, `Trip` or `Collector` belongs to one request, and isn't safe to
    share between goroutines.
 
 ## One request, start to finish
@@ -130,8 +129,8 @@ sequenceDiagram
     participant H as Handler
     participant F as arrivals.Finder
     participant T as tripstatus.Trip
-    participant S as situation.Set
-    participant R as reference.Set
+    participant S as situation.Alerts
+    participant R as reference.Collector
 
     H->>H: Check the ID and parameters
     H->>F: ForStop(query)
@@ -171,8 +170,8 @@ done.*
 
 | Part | Today |
 | --- | --- |
-| `reference` | A package on the fork, in the older 21-name form. `Set` is prototyped |
-| `situation` | A package on the fork, in the older 11-name form. `Set` is prototyped |
+| `reference` | A package on the fork, in the older 21-name form. `Collector` is prototyped |
+| `situation` | A package on the fork, in the older 11-name form. `Alerts` is prototyped |
 | `tripdetails` | Prototyped for `trip-details` only: `ForTrip` works |
 | `tripstatus` | Prototyped as far as `ForTrip` needs. `OnRoute`, `InBounds`, `LocateVehicle`, `AtStop`, `Canceled` and `VehicleID` aren't built |
 | `arrivals` | Still inside `restapi`. A sketch |

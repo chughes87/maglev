@@ -50,12 +50,12 @@ func (api *RestAPI) tripsForRouteHandler(w http.ResponseWriter, r *http.Request)
 | --- | --- |
 | `trip-details`, `trip-for-vehicle`, `trips-for-route`, `trips-for-location` | `api.TripDetails`, a [`tripdetails.Finder`](trip-details.md) |
 | `arrivals-and-departures-for-stop`, `arrivals-and-departures-for-location`, `arrival-and-departure-for-stop` | `api.Arrivals`, an [`arrivals.Finder`](arrivals.md) |
-| Endpoints that publish records as they are, such as `stop`, `route` and `stops-for-route` | `gtfsdb` for the records, and a [`reference.Set`](references.md) |
+| Endpoints that publish records as they are, such as `stop`, `route` and `stops-for-route` | `gtfsdb` for the records, and a [`reference.Collector`](references.md) |
 
 `RestAPI` creates both `Finder`s once, when the server starts.
 
 **Simple endpoints don't need a package.** With one lookup and one
-`reference.Set`, there is nothing to coordinate, and another layer would only
+`reference.Collector`, there is nothing to coordinate, and another layer would only
 pass the call along. If such a handler starts to combine several objects, move
 that work out.
 

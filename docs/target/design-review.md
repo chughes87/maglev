@@ -53,13 +53,13 @@ everything would end up in it.
 
 | Problem | Change |
 | --- | --- |
-| Handlers created and connected `Trips`, `Finder` and two kinds of `Set` | New package [`tripdetails`](trip-details.md). [`arrivals`](arrivals.md) returns finished `references` |
+| Handlers created and connected `Trips`, `Finder`, the references and the alerts | New package [`tripdetails`](trip-details.md). [`arrivals`](arrivals.md) returns finished `references` |
 | Nothing could answer "what is running on this route?", so `trips-for-route` didn't fit the design | [`Trips.OnRoute`](trip-status.md#trips) |
 | Callers split published IDs such as `X_s1` to get back `s1`, which `Trip` already knew | `Trip.AddStatusTo` and `Trip.AddScheduleTo` |
 | `Canceled`, `AtStop` and `Situations` did lookups but couldn't report a failure, so a canceled bus could be listed as coming | They return an error, except `Situations`, which [turned out](#what-the-prototype-changed) not to need one |
 | The handler passed a `Calculator`, a `Trip` and a `Request` together, because `Trip` couldn't give its own ID, service day or timetable | `Trip` has `ID`, `PublishedID`, `ServiceStart` and `Schedule` |
 | `Calculator` created trips, built timetables, chose dates, located vehicles *and* searched maps | It is now `Trips`, a collection that finds trips |
-| An entry's alert IDs had to be read before adding others, because one `Set` had two jobs | One `Set` for the entry, and one for `references` |
+| An entry's alert IDs had to be read before adding others, because one collection had two jobs | Each entry has its own list, and `reference.Collector` gathers them all |
 | `Finder.StopAgencies`, `AddStopAlerts` and `AddRouteAlerts` all took the same stop IDs | A private [group of stops](arrivals.md#groups-of-stops) inside `arrivals` |
 | Finding one arrival returned a list of one | `ForCall` returns a single arrival |
 
@@ -78,8 +78,9 @@ what was built:
 | Nothing about who checks the calendar | `Find` does, when `Day` is set. `trip-details` and the single arrival both need it |
 | `Trip.Situations` can fail | It can't. `Find` has loaded all it needs, and alerts are in memory |
 | `Trip.VehicleID` takes no context | It has to look the vehicle up, so it takes one and can fail |
-| Whoever uses `reference` and `situation` joins them | `reference.Set` publishes alerts, so no caller can forget to |
-| A list needs a second `situation.Set` for `references` | It doesn't. `reference.Set` removes the duplicates |
+| Whoever uses `reference` and `situation` joins them | `reference.Collector` publishes alerts, so no caller can forget to |
+| A list needs a second collection of alerts for `references` | It doesn't. `reference.Collector` removes the duplicates |
+| `reference` and `situation` each have a type called `Set` | The name hid that they do different jobs. `reference.Collector` gathers what a response mentions, and `situation.Alerts` is only a list |
 
 It also led to a review of the boundaries between packages, which moved four rules
 to the package that owns the subject:
@@ -88,7 +89,7 @@ to the package that owns the subject:
 | --- | --- |
 | `tripstatus` walked a shape's points itself, with small steps from `shapematch` | [`Shape`](shape-matching.md) answers whole questions |
 | `AddStatusTo` split published IDs to find plain ones, which fails if an agency ID contains an underscore | `tripstatus` keeps the plain IDs as it builds each answer |
-| `Trip` built its own set of alerts | [`situation.ForTrip`](situations.md#set) |
+| `Trip` built its own set of alerts | [`situation.ForTrip`](situations.md#alerts) |
 | Each package loaded an agency's time zone for itself | [`servicedate.AgencyLocation`](data.md#supporting-packages) |
 
 ## Open
@@ -104,5 +105,5 @@ to the package that owns the subject:
 | --- | --- |
 | Logic packages return `models` types | A second set of types would be duplication, with no need for it yet |
 | Packages depend on the whole `gtfs.Manager` | Tests load real feeds, so nothing needs a substitute. Add a small interface when something does |
-| Simple endpoints use `gtfsdb` and `reference.Set` directly | With one lookup, another layer would only pass the call along |
+| Simple endpoints use `gtfsdb` and `reference.Collector` directly | With one lookup, another layer would only pass the call along |
 | IDs are strings | A typed ID isn't a priority now |

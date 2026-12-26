@@ -55,7 +55,7 @@ records name in turn.
 
 ```mermaid
 flowchart LR
-    H["tripdetails, arrivals,<br/>or a simple handler"]:::caller -->|"AddTrip, AddStop,<br/>AddRoute, AddAgency,<br/>AddSituations"| S["Set"]:::public
+    H["tripdetails, arrivals,<br/>or a simple handler"]:::caller -->|"AddTrip, AddStop,<br/>AddRoute, AddAgency,<br/>AddSituations"| S["Collector"]:::public
     S -->|"Build"| T["Trips"]:::hidden & ST["Stops"]:::hidden
     S -->|"Build"| AL["Situations"]:::hidden
     ST -->|"parent station"| ST
@@ -69,7 +69,7 @@ flowchart LR
 ```
 
 ```go
-refs := reference.NewSet(api.GtfsManager, api.DirectionCalculator)
+refs := reference.NewCollector(api.GtfsManager, api.DirectionCalculator)
 refs.AddTrip("tA")
 refs.AddStop("X", "s1", "s2")
 references, err := refs.Build(ctx)
@@ -83,20 +83,20 @@ contains the trip's route, the routes serving both stops, and all their agencies
 ```go
 package reference
 
-type Set struct{ /* no exported fields */ }
+type Collector struct{ /* no exported fields */ }
 
-func NewSet(manager *gtfs.Manager, directions *gtfs.AdvancedDirectionCalculator) *Set
+func NewCollector(manager *gtfs.Manager, directions *gtfs.AdvancedDirectionCalculator) *Collector
 
-func (s *Set) AddAgency(ids ...string)
-func (s *Set) AddRoute(ids ...string)
-func (s *Set) AddTrip(ids ...string)
-func (s *Set) AddStop(agencyID string, ids ...string)
-func (s *Set) AddSituations(refs ...situation.Ref)
+func (c *Collector) AddAgency(ids ...string)
+func (c *Collector) AddRoute(ids ...string)
+func (c *Collector) AddTrip(ids ...string)
+func (c *Collector) AddStop(agencyID string, ids ...string)
+func (c *Collector) AddSituations(refs ...situation.Ref)
 
-func (s *Set) Build(ctx context.Context) (*models.ReferencesModel, error)
+func (c *Collector) Build(ctx context.Context) (*models.ReferencesModel, error)
 ```
 
-## Set
+## Collector
 
 Create one per response, and call `Build` once, at the end.
 
@@ -104,7 +104,7 @@ Create one per response, and call `Build` once, at the end.
 | --- | --- |
 | `AddAgency`, `AddRoute`, `AddTrip` | A route's agency, and so a trip's, is looked up |
 | `AddStop` | Takes the agency whose prefix the response uses, because the same stop can be published under more than one |
-| `AddSituations` | Takes alerts from [`situation.Set.Refs`](situations.md#set) |
+| `AddSituations` | Takes alerts from [`situation.Alerts`](situations.md#alerts) |
 | `Build` | Loads in batches, however many IDs were added |
 
 ### Guarantees
@@ -131,18 +131,18 @@ entry is built:
 
 ```go
 entry.SituationIDs = alerts.IDs()
-refs.AddSituations(alerts.Refs()...)
+refs.AddSituations(alerts...)
 ```
 
 The [`situation`](situations.md) package decides each alert's ID and builds its
-record. `Set` only collects them, so that no caller can forget to publish them.
+record. `Collector` only gathers them, so that no caller can forget to publish them.
 
 ## Changing what an endpoint includes
 
 - **Something is missing.** Add its ID where the entry is built. If a *link* is missing,
   such as from a stop to its routes, fix `Build`, which fixes every endpoint.
 - **Something is extra.** Don't add it, or filter the built result there.
-  Don't add an option to `Set`.
+  Don't add an option to `Collector`.
 
 ## Testing
 

@@ -40,7 +40,7 @@ once. Common methods:
 | Which vehicle is on this trip? | `GetVehicleForTrip` |
 | What delays are reported for it? | `GetTripUpdatesForTrip` |
 | Which alerts name this stop or route? | `GetAlertsForStop`, `GetAlertsForRoute` |
-| Which alerts name this trip, its route or its agency? | `GetAlertsByIDs`. Use [`situation.ForTrip`](situations.md#set), which calls it |
+| Which alerts name this trip, its route or its agency? | `GetAlertsByIDs`. Use [`situation.ForTrip`](situations.md#alerts), which calls it |
 | Which stops are near here? | `GetStopsForLocation` |
 
 **Never modify anything it returns.** Requests share the same snapshot.

@@ -23,8 +23,8 @@ flowchart LR
     C["trips-for-route"]:::handler -->|"ForRoute"| F
     D["trips-for-location"]:::handler -->|"ForLocation"| F
     F["tripdetails.Finder"]:::public --> T["tripstatus"]:::other
-    F --> R["reference.Set"]:::other
-    T -->|"alerts"| S["situation.Set"]:::other
+    F --> R["reference.Collector"]:::other
+    T -->|"alerts"| S["situation.Alerts"]:::other
 
     classDef handler fill:#dbeafe,stroke:#1d4ed8,color:#111
     classDef public fill:#d1fae5,stroke:#047857,color:#111
@@ -82,7 +82,7 @@ type LocationQuery struct {
 
 There is one for the whole server, and it is safe to use from many requests at
 once. It keeps nothing between calls: each call creates its own
-`tripstatus.Trips` and `reference.Set`.
+`tripstatus.Trips` and `reference.Collector`.
 
 | Method | Returns | When there is nothing to return |
 | --- | --- | --- |
@@ -125,7 +125,7 @@ func (f *Finder) ForRoute(ctx context.Context, q RouteQuery) ([]models.TripListE
 		return nil, nil, err
 	}
 
-	refs := reference.NewSet(f.manager, f.directions)
+	refs := reference.NewCollector(f.manager, f.directions)
 	for _, trip := range trips {
 		entry, err := listEntry(ctx, trip, q.Include, refs)
 		if err != nil {
@@ -149,13 +149,13 @@ func (f *Finder) ForRoute(ctx context.Context, q RouteQuery) ([]models.TripListE
 `ForLocation` builds its entries with the same helper:
 
 ```go
-func listEntry(ctx context.Context, trip *tripstatus.Trip, include Include, refs *reference.Set) (entry models.TripListEntry, err error) {
+func listEntry(ctx context.Context, trip *tripstatus.Trip, include Include, refs *reference.Collector) (entry models.TripListEntry, err error) {
 	entry.TripId = trip.PublishedID()
 	entry.ServiceDate = trip.ServiceStart().UnixMilli()
 
 	alerts := trip.Situations(ctx)
 	entry.SituationIds = alerts.IDs()
-	refs.AddSituations(alerts.Refs()...)
+	refs.AddSituations(alerts...)
 
 	if entry.Frequency, err = trip.Frequency(ctx); err != nil {
 		return entry, err

@@ -23,8 +23,8 @@ flowchart TB
     S --> X["Add full status to<br/>those that remain"]:::hidden
     X --> R["Collect alerts<br/>and references"]:::hidden
     P & X --> T["tripstatus.Trip"]:::other
-    R --> RS["reference.Set"]:::other
-    R --> SS["situation.Set"]:::other
+    R --> RS["reference.Collector"]:::other
+    R --> SS["situation.Alerts"]:::other
 
     classDef caller fill:#dbeafe,stroke:#1d4ed8,color:#111
     classDef public fill:#d1fae5,stroke:#047857,color:#111
@@ -104,8 +104,7 @@ type LocationArrivals struct {
 ## Finder
 
 There is one for the whole server, and it is safe to use from many requests at
-once. Each call creates its own `tripstatus.Trips`, `reference.Set` and
-`situation.Set`.
+once. Each call creates its own `tripstatus.Trips` and `reference.Collector`.
 
 | Method | Use it for |
 | --- | --- |
@@ -127,14 +126,14 @@ that are kept get one.
 
 An entry's own `situationIds` covers its stops and routes, not the trips
 arriving. `references` covers both. So the
-entry has a `situation.Set` of its own, as each arrival does, and they all go to
-the one `reference.Set`:
+entry has a list of alerts of its own, as each arrival does, and they all go to the
+one `reference.Collector`:
 
 ```go
 situationIDs := entryAlerts.IDs() // stops and routes only
 
-refs.AddSituations(entryAlerts.Refs()...) // everything in references
-refs.AddSituations(arrivalAlerts.Refs()...)
+refs.AddSituations(entryAlerts...) // everything in references
+refs.AddSituations(arrivalAlerts...)
 ```
 
 ### Groups of stops

@@ -71,11 +71,11 @@ func (t *Trip) Canceled(ctx context.Context) (bool, error)
 func (t *Trip) VehicleID(ctx context.Context) (string, error)
 func (t *Trip) Status(ctx context.Context) (*models.TripStatus, error)
 func (t *Trip) AtStop(ctx context.Context, s Stop) (StopCall, error)
-func (t *Trip) Situations(ctx context.Context) *situation.Set
+func (t *Trip) Situations(ctx context.Context) situation.Alerts
 func (t *Trip) Frequency(ctx context.Context) (*models.Frequency, error)
 func (t *Trip) ScheduledNow(ctx context.Context) (bool, error)
-func (t *Trip) AddStatusTo(ctx context.Context, refs *reference.Set) error
-func (t *Trip) AddScheduleTo(ctx context.Context, refs *reference.Set) error
+func (t *Trip) AddStatusTo(ctx context.Context, refs *reference.Collector) error
+func (t *Trip) AddScheduleTo(ctx context.Context, refs *reference.Collector) error
 
 type Stop struct {
 	StopID             string
@@ -139,7 +139,7 @@ for all of them. Callers don't have to prepare anything. The query budget tests 
 
 | Method | Answer | Notes |
 | --- | --- | --- |
-| `ID` | Its ID in the timetable, with no agency prefix | For `reference.Set` and queries |
+| `ID` | Its ID in the timetable, with no agency prefix | For `reference.Collector` and queries |
 | `PublishedID` | Its ID as the API writes it, such as `X_tA` | For response models |
 | `ServiceStart` | When its service day starts | For `serviceDate`. Correct when clocks change |
 | `Schedule` | Its timetable | |
@@ -150,7 +150,7 @@ for all of them. Callers don't have to prepare anything. The query budget tests 
 | `Situations` | Alerts for the trip as a whole | Not alerts for one of its stops. This can't fail, because alerts are in memory |
 | `Frequency` | The frequency window that applies | `nil` for an ordinary trip |
 | `ScheduledNow` | Whether the timetable has it running now | Ignores live data |
-| `AddStatusTo` | Adds the stops and trip that its status names to a `reference.Set` | Call it only if the status is published |
+| `AddStatusTo` | Adds the stops and trip that its status names to a `reference.Collector` | Call it only if the status is published |
 | `AddScheduleTo` | The same, for its schedule | Call it only if the schedule is published |
 
 ### Guarantees
