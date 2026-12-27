@@ -6,62 +6,13 @@
 Maglev answers questions about buses over HTTP. A handler deals with HTTP and asks
 one question. The packages behind it work out the answer.
 
-## The whole picture
-
-An arrow means "uses". Numbers match the table below.
-
-```mermaid
-flowchart TB
-    client["Client"]
-
-    subgraph http["HTTP"]
-        restapi["1. restapi<br/>Handlers"]:::handler
-    end
-
-    subgraph answers["Whole answers"]
-        tripstatus["2. tripstatus"]:::answer
-        arrivals["3. arrivals"]:::answer
-    end
-
-    subgraph parts["Parts of an answer"]
-        situation["4. situation"]:::logic
-        reference["5. reference"]:::logic
-        shapematch["6. shapematch"]:::logic
-    end
-
-    subgraph data["Data"]
-        gtfs["7. gtfs.Manager"]:::data
-        gtfsdb["7. gtfsdb"]:::data
-    end
-
-    client --> restapi
-    restapi --> tripstatus & arrivals & reference
-    arrivals --> tripstatus & situation & reference
-    tripstatus --> situation & reference & shapematch
-    reference --> situation
-    situation & reference --> data
-
-    classDef handler fill:#dbeafe,stroke:#1d4ed8,color:#111
-    classDef answer fill:#fef3c7,stroke:#b45309,color:#111
-    classDef logic fill:#d1fae5,stroke:#047857,color:#111
-    classDef data fill:#f3f4f6,stroke:#6b7280,color:#111
-```
-
-To keep this readable, some arrows to the data are left out. `tripstatus`, `arrivals`
-and the simple handlers also read it.
-
 ## The objects
 
 How the objects relate. Each one's page is linked in the table below.
 
 ```mermaid
 flowchart TB
-    API["RestAPI<br/>(handlers)"]:::handler
-
-    subgraph server["Can be shared by every request"]
-        Arrivals["arrivals.Assembler"]:::answer
-        Builder["reference.Builder"]:::logic
-    end
+    API["restapi handlers<br/>respondWithReferences"]:::handler
 
     subgraph request["Created for each request"]
         Trips["tripstatus.Trips"]:::answer
@@ -72,35 +23,42 @@ flowchart TB
         Shape["shapematch.Shape"]:::logic
     end
 
-    API -->|"asks"| Trips & Arrivals
-    API -->|"then asks"| Builder
+    subgraph server["Can be shared by every request"]
+        Arrivals["arrivals.Assembler<br/>(not redesigned yet)"]:::answer
+        Builder["reference.Builder"]:::logic
+        Data["gtfs.Manager<br/>and gtfsdb"]:::data
+    end
+
+    API -->|"1. asks"| Trips & Arrivals
+    API -->|"2. builds references with"| Builder
     Arrivals -->|"creates"| Trips
     Trips & Arrivals -->|"return"| Mentions
     Trips -->|"finds"| Trip & Run
     Trip -->|"returns"| Alerts
     Trip & Run -->|"measure with"| Shape
     Builder -->|"loads"| Mentions
+    Trips & Arrivals & Builder -->|"read"| Data
 
     classDef handler fill:#dbeafe,stroke:#1d4ed8,color:#111
     classDef answer fill:#fef3c7,stroke:#b45309,color:#111
     classDef logic fill:#d1fae5,stroke:#047857,color:#111
+    classDef data fill:#f3f4f6,stroke:#6b7280,color:#111
 ```
 
-Handlers for simple endpoints fill in a `reference.Mentions` themselves. Everything
-here except `Mentions`, `Shape` and `Alerts` reads from the one `gtfs.Manager`, which
-holds the `gtfsdb.Queries`.
+Yellow objects give whole answers, and green ones give parts of an answer. Handlers for
+simple endpoints read the data and fill in a `reference.Mentions` themselves.
 
 ## The parts
 
-| | Package | Objects | What it does |
-| --- | --- | --- | --- |
-| 1 | [`restapi`](handlers.md) | `RestAPI` and its handlers | Reads the request, asks one question, chooses the status code, writes JSON |
-| 2 | [`tripstatus`](trip-status.md) | [`Trips`](trip-status.md#trips), [`Trip` and `Run`](trip-status.md#trip-and-run) | Returns finished trip entries and what they mention. Works out where a bus is and how late |
-| 3 | [`arrivals`](arrivals.md) | [`Assembler`](arrivals.md#assembler) | Returns finished arrivals and what they mention |
-| 4 | [`situation`](situations.md) | [`Alerts`](situations.md#alerts) | Decides which ID each alert is published under |
-| 5 | [`reference`](references.md) | [`Mentions`](references.md#mentions), [`Builder`](references.md#builder) | Records what a response mentions, then loads the details |
-| 6 | [`shapematch`](shape-matching.md) | [`Shape`](shape-matching.md#shape) | Says what is where along a trip's line |
-| 7 | [`gtfs` and `gtfsdb`](data.md) | `Manager`, `Queries` | Hold the live and scheduled data |
+| Package | Objects | What it does |
+| --- | --- | --- |
+| [`restapi`](handlers.md) | `RestAPI` and its handlers | Reads the request, asks one question, chooses the status code, writes JSON |
+| [`tripstatus`](trip-status.md) | [`Trips`](trip-status.md#trips), [`Trip` and `Run`](trip-status.md#trip-and-run) | Returns finished trip entries and what they mention. Works out where a bus is and how late |
+| [`arrivals`](arrivals.md) | [`Assembler`](arrivals.md#assembler) | Returns finished arrivals and what they mention |
+| [`situation`](situations.md) | [`Alerts`](situations.md#alerts) | Decides which ID each alert is published under |
+| [`reference`](references.md) | [`Mentions`](references.md#mentions), [`Builder`](references.md#builder) | Records what a response mentions, then loads the details |
+| [`shapematch`](shape-matching.md) | [`Shape`](shape-matching.md#shape) | Says what is where along a trip's line |
+| [`gtfs` and `gtfsdb`](data.md) | `Manager`, `Queries` | Hold the live and scheduled data |
 
 ## Rules that hold everywhere
 
