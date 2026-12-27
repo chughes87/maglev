@@ -27,37 +27,35 @@ This is all of `trips-for-route`:
 
 ```go
 func (api *RestAPI) tripsForRouteHandler(w http.ResponseWriter, r *http.Request) {
-	request, includeReferences, ok := api.parseTripsForRoute(w, r)
-	if !ok {
-		return
-	}
-	list, err := api.trips().DescribeRoute(r.Context(), request)
-	if err != nil {
-		api.lookupErrorResponse(w, r, err)
-		return
-	}
-	api.sendList(w, r, list.Entries, list.Mentions, includeReferences)
+	respondWithReferences(api, w, r, api.parseTripsForRoute, api.trips().DescribeRoute, api.listResponse)
 }
 ```
 
-`parseTripsForRoute` has already written the 400 response when it returns
-`false`. `api.trips()` makes a new [`Trips`](trip-status.md#trips) for this request, so
-the handler doesn't need to know what one is made from.
+`api.trips()` makes a new [`Trips`](trip-status.md#trips) for this request, so the handler
+doesn't need to know what one is made from. The prototype has this shape for
+`trip-details`.
 
-The prototype has this shape for `trip-details`, with `sendEntry`.
+## The shared pattern
 
-## Sending the answer
+`respondWithReferences` does what every endpoint with references has in common. The
+handler passes in the three parts that differ:
 
-`sendEntry` and `sendList` build the references and send the response. They aren't
-specific to trips: any endpoint that has an entry and its
-[`reference.Mentions`](references.md#mentions) can use them.
+| Part | Its job | Example |
+| --- | --- | --- |
+| `parse` | Reads the request. If it is bad, sends a 400 and returns `false` | `api.parseTripsForRoute` |
+| `ask` | Answers the question, with a [`reference.Described`](references.md#described) | `api.trips().DescribeRoute` |
+| `wrap` | Puts the answer and its references in a response | `api.entryResponse`, `api.listResponse` |
+
+Between `ask` and `wrap`, it builds the references. If the client doesn't want them, the
+section is empty and nothing is loaded. If a lookup fails, the response is a 500.
+
+**It has no options.** An endpoint that doesn't fit calls the steps itself:
+`buildReferences`, then `sendResponse`. Arrivals will probably need to, because it narrows
+each stop's `routeIds` after the references are built.
 
 **Why the logic packages don't build references.** They belong to the whole response. A
 list of trips has one `references` section, and its trips share stops and routes. So
 each entry only says what it mentions, and the details are loaded once, at the end.
-
-If the client doesn't want references, the section is empty and nothing is loaded. If
-a lookup fails, the response is a 500.
 
 ## Who to ask
 

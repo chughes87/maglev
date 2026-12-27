@@ -81,8 +81,8 @@ contains the trip's route, the routes serving both stops, and all their agencies
 
 **Why there are two types.** A package such as `tripstatus` can say what an entry
 mentions without a database, and without knowing how references are loaded. Most
-handlers don't call `Build` either: [`sendEntry` and
-`sendList`](handlers.md#sending-the-answer) do.
+handlers don't call `Build` either:
+[`respondWithReferences`](handlers.md#the-shared-pattern) does.
 
 ## Everything it exports
 
@@ -97,6 +97,11 @@ func (m *Mentions) AddTrip(ids ...string)
 func (m *Mentions) AddStop(agencyID string, ids ...string)
 func (m *Mentions) AddSituations(refs ...situation.Ref)
 func (m *Mentions) Merge(other *Mentions)
+
+type Described[T any] struct {
+	Body     T
+	Mentions *Mentions
+}
 
 type Builder struct{ /* no exported fields */ }
 
@@ -115,6 +120,12 @@ Records what one response, or one entry of it, mentions. It never touches the da
 | `AddStop` | Takes the agency whose prefix the response uses, because the same stop can be published under more than one |
 | `AddSituations` | Takes alerts from [`situation.Alerts`](situations.md#alerts) |
 | `Merge` | Adds everything in another `Mentions`. A list uses it to gather what its entries mention |
+
+## Described
+
+An answer (`Body`) with its `Mentions`. The mentions cover just what is in the body, so
+the two are only correct together. `Described[T]` works for any kind of body: one
+entry, or a list.
 
 ## Builder
 

@@ -33,7 +33,7 @@ flowchart LR
 description, err := api.trips().Describe(ctx, tripstatus.Request{
 	AgencyID: "X", TripID: "tA", Parts: tripstatus.Parts{Status: true},
 })
-// description.Entry, description.Mentions
+// description.Body is the entry. description.Mentions is what it mentions.
 ```
 
 ## Everything it exports
@@ -59,15 +59,8 @@ func (ts *Trips) DescribeLocation(ctx context.Context, r LocationRequest) (*List
 // For other transit packages.
 func (ts *Trips) Find(ctx context.Context, r Request) (*Trip, *Run, error)
 
-type Description struct {
-	Entry    *models.TripDetails
-	Mentions *reference.Mentions
-}
-
-type ListDescription struct {
-	Entries  []models.TripListEntry
-	Mentions *reference.Mentions // everything that any entry mentions
-}
+type Description = reference.Described[*models.TripDetails]
+type ListDescription = reference.Described[[]models.TripListEntry]
 
 // Parts says which optional parts the client wants.
 type Parts struct {

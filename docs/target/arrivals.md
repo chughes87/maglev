@@ -112,7 +112,7 @@ type Call struct {
 There is one for the whole server, and it is safe to use from many requests at
 once. Each call creates its own `tripstatus.Trips`, and calls
 [`Trips.Find`](trip-status.md#trips) for each arrival. The handler builds the references
-from `Mentions`, as [every handler does](handlers.md#sending-the-answer).
+from `Mentions`.
 
 | Method | Use it for |
 | --- | --- |
@@ -146,9 +146,9 @@ mentions.AddSituations(arrivalAlerts...)
 
 ### Each stop's routes
 
-Today, arrivals narrow the `routeIds` of each stop after the references are built. The
-shared helper that builds them has no place for that. This is
-[not settled](README.md#not-settled).
+Arrivals narrow the `routeIds` of each stop after the references are built. So these
+handlers probably can't use `respondWithReferences`, and will [call its steps
+themselves](handlers.md#the-shared-pattern).
 
 ### Groups of stops
 

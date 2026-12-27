@@ -106,8 +106,9 @@ holds the `gtfsdb.Queries`.
 
 1. **Dependencies run one way.** Logic packages never import `restapi` or
    `net/http`. A test enforces this.
-2. **Handlers ask one question.** They pass the answer to a shared helper, which builds
-   the references and sends it. They don't look inside what the entry mentions.
+2. **Handlers ask one question.** A [shared
+   function](handlers.md#the-shared-pattern) builds the references and sends the answer.
+   Handlers don't look at what the entry mentions.
 3. **Packages export answers, not steps.** If callers must always do B after A,
    one function does both.
 4. **Logic returns errors, and handlers choose the status code.**
@@ -126,22 +127,22 @@ holds the `gtfsdb.Queries`.
 
 ```mermaid
 sequenceDiagram
-    participant H as Handler
+    participant H as respondWithReferences
+    participant P as parseTripDetails
     participant S as tripstatus.Trips
-    participant E as sendEntry
     participant R as reference.Builder
 
-    H->>H: Check the ID and parameters
-    H->>S: Describe(request)
-    S-->>H: Description: entry and mentions
-    H->>E: entry and mentions
-    E->>R: Build(mentions)
-    R-->>E: references
-    E-->>H: response sent
+    H->>P: request
+    P-->>H: question
+    H->>S: Describe(question)
+    S-->>H: entry and mentions
+    H->>R: Build(mentions)
+    R-->>H: references
+    H->>H: send the response
 ```
 
-The other endpoints work the same way. Arrivals handlers ask `arrivals.Assembler`, and
-lists go through `sendList`.
+The other trip endpoints work the same way, with a different question. Arrivals handlers
+ask `arrivals.Assembler`.
 
 ## Which page do I need?
 
@@ -166,7 +167,7 @@ done.*
 | `reference` | A package on the fork, in the older 21-name form. `Mentions` and `Builder.Build` are prototyped, and seven endpoints use them |
 | `situation` | A package on the fork, in the older 11-name form. `Alerts` is prototyped |
 | `tripstatus` | Prototyped for `trip-details`: `Describe`, `Find`, `Trip`, and `Run.StatusFor`. The other `Describe` methods, `AtStop`, `Canceled` and `VehicleID` aren't built |
-| `sendEntry` | Prototyped. Only `trip-details` uses it. `sendList` isn't built |
+| `respondWithReferences` | Prototyped. Only `trip-details` uses it. `listResponse` isn't built |
 | `arrivals` | Still inside `restapi`. A sketch |
 | `utils.RequestTime` | Prototyped. Other handlers still pass the text around, or parse it twice |
 | `models.TripListEntry` | New. Replaces two identical types, `TripsForRouteListEntry` and `TripsForLocationListEntry` |
@@ -205,6 +206,5 @@ objects out of the handlers. That page lists what changed and why.
   and haven't been tried. Try them next, with `trips-for-route`.
 - **`arrivals`** hasn't been prototyped or reviewed since `tripdetails` was removed. Its
   `Assembler` may not be needed either.
-- **Arrivals narrow each stop's `routeIds` after the references are built.** Now that a
-  shared helper builds them, there is no place for that. It could become something
-  that `Mentions` records.
+- **Whether `respondWithReferences` fits more than `trip-details`.** `trips-for-route`
+  will show. If it needs an option, use the separate steps instead.

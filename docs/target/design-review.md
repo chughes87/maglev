@@ -17,7 +17,7 @@ borrows questions Sandi Metz asks in her books, but she had no part in it:
 
 **Handlers knew too much.** Each trip or arrivals handler created up to four
 objects and had to connect them correctly. Now it asks one object one question, and
-passes the answer to a shared helper that sends it.
+a shared function builds the references and sends the answer.
 
 ```mermaid
 flowchart LR
@@ -36,7 +36,7 @@ flowchart LR
         direction LR
         H2["Trip handlers"]:::handler --> T["tripstatus"]:::new
         H3["Arrivals handlers"]:::handler --> B2["arrivals"]:::new
-        H2 & H3 --> S["sendEntry,<br/>sendList"]:::new
+        H2 & H3 --> S["respondWith<br/>References"]:::new
         B2 --> T
         S --> C2["reference"]:::new
     end
@@ -116,7 +116,7 @@ every result to `Collector`. Fixing that changed most of the design. It is built
 | --- | --- |
 | `Assembler` asked for a trip, then for each part of it, then handed over what each part named | [`Trips.Describe`](trip-status.md#trips) returns the finished entry and what it mentions |
 | `Collector` both recorded what a response mentions and loaded the details | [`Mentions`](references.md#mentions) records, and [`Builder`](references.md#builder) loads |
-| References belong to the whole response, but each package built its own | [`sendEntry` and `sendList`](handlers.md#sending-the-answer) build them, once |
+| References belong to the whole response, but each package built its own | [`respondWithReferences`](handlers.md#the-shared-pattern) builds them, once |
 | That left `Assembler` with nothing to do | The `tripdetails` package is gone |
 | `Trip` was both a trip in the timetable and the bus serving it, which can be on another trip | [`Trip` and `Run`](trip-status.md#trip-and-run) |
 | Six types in `tripstatus` queried the database, so loading many trips at once had no home | Only `timetable` does |
